@@ -16,15 +16,14 @@ Config :: struct {
 }
 
 Window :: struct {
-	cursor:              input.Cursor,
-	cursors:             [input.Cursor]glfw.CursorHandle,
-	handle:              glfw.WindowHandle,
-	vsync:               bool,
-	width:               i32,
-	height:              i32,
-	framebuffer_resized: bool,
-	minimized:           bool,
-	input:               input.State,
+	cursor:    input.Cursor,
+	cursors:   [input.Cursor]glfw.CursorHandle,
+	handle:    glfw.WindowHandle,
+	vsync:     bool,
+	width:     i32,
+	height:    i32,
+	minimized: bool,
+	input:     input.State,
 }
 
 glfw_callback_context: runtime.Context
@@ -83,7 +82,6 @@ create :: proc(window: ^Window, config: Config) -> bool {
 	init_input(window)
 
 	window.width, window.height = glfw.GetFramebufferSize(handle)
-	window.framebuffer_resized = true
 	window.minimized = window.width == 0 || window.height == 0
 
 	return true
@@ -125,7 +123,6 @@ framebuffer_size_callback :: proc "c" (handle: glfw.WindowHandle, width, height:
 
 	window.width = width
 	window.height = height
-	window.framebuffer_resized = true
 	window.minimized = width == 0 || height == 0
 }
 
