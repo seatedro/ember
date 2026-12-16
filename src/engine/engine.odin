@@ -141,9 +141,6 @@ run :: proc(config: Config) -> (result: Error) {
 			last_time = time.tick_now()
 			continue
 		}
-		if window.framebuffer_resized {
-			window.framebuffer_resized = false
-		}
 
 		now := time.tick_now()
 		dt := time.duration_seconds(time.tick_diff(last_time, now))

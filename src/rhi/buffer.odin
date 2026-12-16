@@ -80,8 +80,10 @@ validate_buffer_range :: proc(size, offset: u64, data_size: int) -> Error {
 	return .None
 }
 
-// Copies the bytes before returning. The backend makes sure the update happens
-// after earlier GPU reads.
+// Copies data before returning, so the caller may reuse it immediately.
+// Draws issued before this call still read the previous contents.
+// On Metal every call allocates a replacement buffer and copies the entire
+// buffer into it, even when only a few bytes change.
 update_buffer :: proc(device: ^Device, handle: Buffer_Handle, offset: u64, data: []u8) -> Error {
 	if err := validate_device(device); err != .None {
 		return err
