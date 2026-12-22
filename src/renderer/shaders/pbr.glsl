@@ -47,6 +47,15 @@ vec3 pbr_lighting(vec3 position, vec3 normal, vec3 view_direction, vec3 albedo,
         illumination += pbr_brdf(albedo, metallic, roughness, normal, view, direction)
             * light.color_intensity.rgb * light.color_intensity.w * attenuation;
     }
+    for (uint i = 0u; i < spot_light_count; ++i) {
+        Spot_Light light = spot_lights[i];
+        vec3 direction;
+        float attenuation = spot_attenuation(light, position, direction);
+        if (attenuation > 0.0) {
+            illumination += pbr_brdf(albedo, metallic, roughness, normal, view, direction)
+                * light.radiance_inner_cos.rgb * attenuation;
+        }
+    }
     for (uint i = 0u; i < directional_light_count; ++i) {
         Directional_Light light = directional_lights[i];
         float visibility = i == shadow_light_index ? shadow_visibility : 1.0;
