@@ -21,6 +21,7 @@ Renderer :: struct {
 	pending_instance_buffer: rhi.Buffer_Handle,
 	instance_capacity:       int,
 	lighting_uniforms:       rhi.Buffer_Handle,
+	spot_uniforms:           rhi.Buffer_Handle,
 	view_origin:             emath.Vec3d,
 }
 
@@ -41,6 +42,9 @@ MATERIAL_BINDING :: 2
 
 @(private)
 LIGHTING_BINDING :: 3
+
+@(private)
+SPOT_BINDING :: 4
 
 @(private)
 Per_View :: struct {
@@ -71,6 +75,15 @@ create :: proc(device: ^rhi.Device) -> (renderer: Renderer, err: Error) {
 	renderer.lighting_uniforms, err = rhi.create_buffer(
 		device,
 		{size = size_of(Lighting_Uniforms), usage = {.Uniform}, label = "lighting"},
+	)
+	if err != .None {
+		destroy(&renderer)
+		return
+	}
+
+	renderer.spot_uniforms, err = rhi.create_buffer(
+		device,
+		{size = size_of(Spot_Light_Uniform) * MAX_SPOT_LIGHTS, usage = {.Uniform}, label = "spots"},
 	)
 	if err != .None {
 		destroy(&renderer)
@@ -135,16 +148,6 @@ set_view :: proc(
 		renderer.shadow_texture = depth
 	}
 
-	lighting_data := [1]Lighting_Uniforms{packed_lighting}
-	if err := rhi.update_buffer(
-		renderer.device,
-		renderer.lighting_uniforms,
-		0,
-		mem.slice_to_bytes(lighting_data[:]),
-	); err != .None {
-		return err
-	}
-
 	view_projection := projection * camera.view_rotation(view)
 	// Both APIs store cube faces in the sampler's direction convention. Metal
 	// needs the projection flipped vertically, and its backend flips winding to
@@ -157,6 +160,23 @@ set_view :: proc(
 			}
 		}
 	}
+
+	build_light_grid(&packed_lighting, view_projection)
+	rhi.update_buffer(
+		renderer.device,
+		renderer.lighting_uniforms,
+		0,
+		mem.ptr_to_bytes(&packed_lighting.uniforms),
+	) or_return
+	if packed_lighting.spot_light_count > 0 {
+		rhi.update_buffer(
+			renderer.device,
+			renderer.spot_uniforms,
+			0,
+			mem.slice_to_bytes(packed_lighting.spot_lights[:packed_lighting.spot_light_count]),
+		) or_return
+	}
+
 	renderer.environment_textures = {
 		renderer.black_cube.handle,
 		renderer.black_cube.handle,
@@ -277,10 +297,8 @@ draw_mesh_instances :: proc(
 		return err
 	}
 
-	if err := rhi.bind_uniform_buffer(device, LIGHTING_BINDING, renderer.lighting_uniforms);
-	   err != .None {
-		return err
-	}
+	rhi.bind_uniform_buffer(device, LIGHTING_BINDING, renderer.lighting_uniforms) or_return
+	rhi.bind_uniform_buffer(device, SPOT_BINDING, renderer.spot_uniforms) or_return
 
 	if pipeline.skinned {
 		if joints.generation == 0 {
@@ -335,8 +353,9 @@ destroy :: proc(renderer: ^Renderer) -> (result: Error) {
 		result = err
 	}
 
-	for handle in ([4]^rhi.Buffer_Handle {
+	for handle in ([5]^rhi.Buffer_Handle {
 			&renderer.pending_instance_buffer,
+			&renderer.spot_uniforms,
 			&renderer.lighting_uniforms,
 			&renderer.instance_buffer,
 			&renderer.view_uniforms,

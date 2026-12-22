@@ -37,17 +37,22 @@ vec3 pbr_lighting(vec3 position, vec3 normal, vec3 view_direction, vec3 albedo,
     // A perfectly smooth GGX surface blows up under a light with no size.
     roughness = clamp(roughness, 0.05, 1.0);
     vec3 illumination = ambient.rgb * albedo * (1.0 - metallic);
-    for (uint i = 0u; i < point_light_count; ++i) {
+    uint cell = light_cell(position);
+    Light_List points = points_in_cell(cell);
+    uint i;
+    while (next_light(points, i)) {
         Point_Light light = point_lights[i];
         vec3 to_light = light.position_range.xyz - position;
         vec3 distance_in_ranges = to_light / light.position_range.w;
         float attenuation = max(1.0 - dot(distance_in_ranges, distance_in_ranges), 0.0);
+        if (attenuation == 0.0) continue;
         attenuation *= attenuation;
         vec3 direction = pbr_direction(to_light);
         illumination += pbr_brdf(albedo, metallic, roughness, normal, view, direction)
             * light.color_intensity.rgb * light.color_intensity.w * attenuation;
     }
-    for (uint i = 0u; i < spot_light_count; ++i) {
+    Light_List spots = spots_in_cell(cell);
+    while (next_light(spots, i)) {
         Spot_Light light = spot_lights[i];
         vec3 direction;
         float attenuation = spot_attenuation(light, position, direction);

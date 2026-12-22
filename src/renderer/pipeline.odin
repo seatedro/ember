@@ -36,7 +36,7 @@ create_pipeline :: proc(
 	}
 
 	mesh_settings.instance_layout = INSTANCE_LAYOUT
-	blocks: [4]rhi.Uniform_Block_Desc
+	blocks: [5]rhi.Uniform_Block_Desc
 	blocks[0] = {name = "Per_View", binding = VIEW_BINDING}
 	block_count := 1
 	if material_uniforms {
@@ -47,7 +47,8 @@ create_pipeline :: proc(
 	}
 	if lighting {
 		blocks[block_count] = {name = "Lighting_Uniforms", binding = LIGHTING_BINDING}
-		block_count += 1
+		blocks[block_count + 1] = {name = "Spot_Uniforms", binding = SPOT_BINDING}
+		block_count += 2
 	}
 	if skinned {
 		blocks[block_count] = {name = "Skin", binding = SKIN_BINDING}
@@ -101,6 +102,7 @@ create_pipeline :: proc(
 	slot := pool.get(&renderer.device.pipelines, pipeline.handle)
 	if slot.requirements.uniform_sizes[VIEW_BINDING] > size_of(Per_View) ||
 	   slot.requirements.uniform_sizes[LIGHTING_BINDING] > size_of(Lighting_Uniforms) ||
+	   slot.requirements.uniform_sizes[SPOT_BINDING] > MAX_SPOT_LIGHTS * size_of(Spot_Light_Uniform) ||
 	   slot.requirements.uniform_sizes[SKIN_BINDING] > size_of(Joint_Uniforms) {
 		destroy_pipeline(renderer, &pipeline)
 		return pipeline, .Invalid_Size
