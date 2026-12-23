@@ -1,8 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "shaders/texture.glsl"
+#define EMBER_SHADOWS
 #include "lighting.glsl"
-#include "shadow.glsl"
 #include "pbr.glsl"
 #include "environment.glsl"
 #include "normal.glsl"

@@ -57,6 +57,7 @@ vec3 pbr_lighting(vec3 position, vec3 normal, vec3 view_direction, vec3 albedo,
         vec3 direction;
         float attenuation = spot_attenuation(light, position, direction);
         if (attenuation > 0.0) {
+            attenuation *= spot_visibility(i, position, normal);
             illumination += pbr_brdf(albedo, metallic, roughness, normal, view, direction)
                 * light.radiance_inner_cos.rgb * attenuation;
         }

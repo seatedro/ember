@@ -17,6 +17,15 @@ Shadow_Settings :: struct {
 	bias, slope_bias: f32,
 }
 
+MAX_SPOT_SHADOWS :: 4
+
+@(private)
+Spot_Shadow :: struct {
+	index:           u32,
+	light:           Spot_Light,
+	view_projection: emath.Mat4,
+}
+
 Shadow_Map :: struct {
 	target:          Render_Target,
 	pipeline:        Pipeline,
@@ -24,6 +33,8 @@ Shadow_Map :: struct {
 	draws:           Draw_List,
 	view_projection: emath.Mat4,
 	origin:          emath.Vec3d,
+	spots:           [MAX_SPOT_SHADOWS]Spot_Shadow,
+	spot_count:      int,
 	ready:           bool,
 }
 
@@ -31,6 +42,7 @@ create_shadow_map :: proc(
 	renderer: ^Renderer,
 	library: ^shaders.Library,
 	resolution: i32,
+	layout := VERTEX_LAYOUT,
 ) -> (
 	shadow: Shadow_Map,
 	err: Error,
@@ -44,7 +56,7 @@ create_shadow_map :: proc(
 
 	shadow.target, err = create_render_target(
 		renderer,
-		{width = resolution, height = resolution, depth_only = true, label = "directional shadow"},
+		{width = resolution, height = resolution, depth_only = true, label = "shadow map"},
 	)
 	if err != .None {
 		return
@@ -60,7 +72,7 @@ create_shadow_map :: proc(
 		renderer,
 		program,
 		{
-			layout = VERTEX_LAYOUT,
+			layout = layout,
 			depth_only = true,
 			depth = {test_enabled = true, write_enabled = true, compare = .Greater},
 		},
@@ -84,6 +96,7 @@ draw_directional_shadow :: proc(
 	err: Error,
 ) {
 	shadow.ready = false
+	shadow.spot_count = 0
 	for value in light.direction {
 		if math.is_nan(value) || math.is_inf(value) {
 			return .Invalid_Usage
@@ -128,26 +141,7 @@ draw_directional_shadow :: proc(
 		}
 	}
 
-	clear_draw_list(&shadow.draws)
-	// Objects outside the camera's view can still cast shadows.
-	for entry in list.items {
-		if entry.item.order != .Opaque {
-			continue
-		}
-		if err = add_draw(
-			&shadow.draws,
-			{
-				pipeline = shadow.pipeline,
-				material = shadow.material,
-				mesh = entry.item.mesh,
-				transform = entry.item.transform,
-				origin = entry.item.origin,
-			},
-		); err != .None {
-			return
-		}
-	}
-
+	shadow_casters(shadow, list) or_return
 	if err = begin_pass(renderer, {target = &shadow.target}); err != .None {
 		return
 	}
@@ -164,6 +158,108 @@ draw_directional_shadow :: proc(
 	}
 
 	return draw_list(renderer, &shadow.draws, {position = center, orientation = 1}, light_matrix)
+}
+
+@(private)
+shadow_casters :: proc(shadow: ^Shadow_Map, list: ^Draw_List) -> Error {
+	clear_draw_list(&shadow.draws)
+	for entry in list.items {
+		if entry.item.order != .Opaque {
+			continue
+		}
+
+		add_draw(&shadow.draws, {
+			pipeline  = shadow.pipeline,
+			material  = shadow.material,
+			mesh      = entry.item.mesh,
+			transform = entry.item.transform,
+			origin    = entry.item.origin,
+		}) or_return
+	}
+	return .None
+}
+
+@(private)
+spot_projection :: proc(light: Spot_Light, near: f32) -> (result: emath.Mat4, err: Error) {
+	if !(near > 0 && near < light.range) || math.is_inf(light.range) ||
+	   !(light.outer_angle > 0 && light.outer_angle < math.PI / 2) {
+		return {}, .Invalid_Size
+	}
+	position_range(light, light.origin) or_return
+	axis := light_direction(light.direction) or_return
+	up := emath.Vec3{0, 1, 0}
+	if abs(axis.y) > 0.99 {
+		up = {0, 0, 1}
+	}
+
+	projection := emath.perspective(2 * light.outer_angle, 1, near, light.range)
+	result = projection * emath.look_at({}, axis, up)
+	for value in transmute([16]f32)result {
+		if !emath.finite(value) {
+			return {}, .Invalid_Size
+		}
+	}
+	return
+}
+
+draw_spot_shadows :: proc(
+	renderer: ^Renderer,
+	shadow: ^Shadow_Map,
+	list: ^Draw_List,
+	lights: []Spot_Light,
+	indices: []u32,
+	near: f32,
+) -> Error {
+	shadow.ready = false
+	shadow.spot_count = 0
+	if len(indices) == 0 || len(indices) > MAX_SPOT_SHADOWS || len(lights) > MAX_SPOT_LIGHTS {
+		return .Invalid_Capacity
+	}
+
+	size := shadow.target.width / 2
+	if size < 1 || shadow.target.width != 2 * size {
+		return .Invalid_Size
+	}
+
+	for index, i in indices {
+		if index >= u32(len(lights)) {
+			return .Invalid_Usage
+		}
+		for previous in indices[:i] {
+			if index == previous {
+				return .Invalid_Usage
+			}
+		}
+
+		light := lights[index]
+		projection := spot_projection(light, near) or_return
+		shadow.spots[i] = {index, light, projection}
+	}
+
+	shadow_casters(shadow, list) or_return
+	for spot, i in shadow.spots[:len(indices)] {
+		center := spot.light.origin + emath.to_vec3d(spot.light.position)
+		begin_pass(renderer, {
+			target     = &shadow.target,
+			viewport   = {i32(i % 2) * size, i32(i / 2) * size, size, size},
+			depth_load = .Clear if i == 0 else .Load,
+		}) or_return
+
+		err := draw_list(
+			renderer,
+			&shadow.draws,
+			{position = center, orientation = 1},
+			spot.view_projection,
+		)
+		end_pass(renderer) or_return
+		if err != .None {
+			return err
+		}
+	}
+
+	shadow.spot_count = len(indices)
+	shadow.ready = true
+	return .None
 }
 
 destroy_shadow_map :: proc(renderer: ^Renderer, shadow: ^Shadow_Map) -> (result: Error) {

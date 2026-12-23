@@ -70,7 +70,7 @@ Lighting_Uniforms :: struct {
 	point_light_count:                  u32,
 	directional_light_count:            u32,
 	spot_light_count:                   u32,
-	_padding:                           u32,
+	spot_shadow_count:                  u32,
 	point_lights:                       [MAX_POINT_LIGHTS]Point_Light_Uniform,
 	directional_lights:                 [MAX_DIRECTIONAL_LIGHTS]Directional_Light_Uniform,
 	shadow_matrix:                      emath.Mat4,
@@ -79,6 +79,8 @@ Lighting_Uniforms :: struct {
 	_shadow_padding:                    [2]u32,
 	grid:                               Light_Grid,
 	environment:                        [4]f32,
+	spot_shadow_indices:                [MAX_SPOT_SHADOWS]u32,
+	spot_shadow_matrices:               [MAX_SPOT_SHADOWS]emath.Mat4,
 }
 
 @(private)
@@ -100,6 +102,7 @@ Packed_Lighting :: struct {
 )
 #assert(offset_of(Lighting_Uniforms, grid) == offset_of(Lighting_Uniforms, shadow_matrix) + 96)
 #assert(offset_of(Lighting_Uniforms, environment) == offset_of(Lighting_Uniforms, grid) + 64 + 9 * 1024)
+#assert(offset_of(Lighting_Uniforms, spot_shadow_matrices) == offset_of(Lighting_Uniforms, environment) + 32)
 
 @(private)
 light_direction :: proc(direction: emath.Vec3) -> (emath.Vec3, Error) {
@@ -216,6 +219,20 @@ pack_lighting :: proc(
 			direction       = {direction.x, direction.y, direction.z, 0},
 			color_intensity = {light.color.x, light.color.y, light.color.z, light.intensity},
 		}
+	}
+
+	if shadow := lighting.shadow; shadow != nil && shadow.spot_count > 0 {
+		if !shadow.ready || shadow.spot_count > MAX_SPOT_SHADOWS || lighting.shadow_settings.enabled {
+			return {}, .Invalid_Usage
+		}
+		for spot, i in shadow.spots[:shadow.spot_count] {
+			if spot.index >= data.spot_light_count || lighting.spot_lights[spot.index] != spot.light {
+				return {}, .Invalid_Usage
+			}
+			data.spot_shadow_indices[i] = spot.index
+			data.spot_shadow_matrices[i] = spot.view_projection
+		}
+		data.spot_shadow_count = u32(shadow.spot_count)
 	}
 
 	if lighting.shadow_settings.enabled {
