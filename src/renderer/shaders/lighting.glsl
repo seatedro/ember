@@ -22,6 +22,7 @@ layout(std140, binding = 3) uniform Lighting_Uniforms {
     uint point_light_count;
     uint directional_light_count;
     uint spot_light_count;
+    uint spot_shadow_count;
     Point_Light point_lights[192];
     Directional_Light directional_lights[4];
     mat4 shadow_matrix;
@@ -31,11 +32,21 @@ layout(std140, binding = 3) uniform Lighting_Uniforms {
     mat4 grid_projection;
     uvec4 light_masks[16u * 9u * cell_words / 4u];
     vec4 environment;
+    uvec4 spot_shadow_indices;
+    mat4 spot_shadow_matrices[4];
 };
 
 layout(std140, binding = 4) uniform Spot_Uniforms {
     Spot_Light spot_lights[320];
 };
+
+#ifdef EMBER_SHADOWS
+#include "shadow.glsl"
+#else
+float spot_visibility(uint index, vec3 position, vec3 normal) {
+    return 1.0;
+}
+#endif
 
 uint light_cell(vec3 position) {
     vec4 clip = grid_projection * vec4(position, 1.0);
@@ -106,6 +117,8 @@ vec3 diffuse_lighting(vec3 position, vec3 normal, float shadow_visibility) {
         Spot_Light light = spot_lights[i];
         vec3 direction;
         float attenuation = spot_attenuation(light, position, direction);
+        if (attenuation == 0.0) continue;
+        attenuation *= spot_visibility(i, position, normal);
         illumination += light.radiance_inner_cos.rgb * attenuation * max(dot(normal, direction), 0.0);
     }
 
