@@ -3,9 +3,8 @@ package renderer
 import emath "../core/math"
 import "core:math"
 
-// TODO: Scale past fixed light limits.
-MAX_POINT_LIGHTS :: 16
-MAX_SPOT_LIGHTS :: 16
+MAX_POINT_LIGHTS :: 192
+MAX_SPOT_LIGHTS :: 320
 MAX_DIRECTIONAL_LIGHTS :: 4
 
 Point_Light :: struct {
@@ -78,10 +77,18 @@ Lighting_Uniforms :: struct {
 	shadow_bias:                        [4]f32,
 	shadow_light_index, shadow_enabled: u32,
 	_shadow_padding:                    [2]u32,
+	grid:                               Light_Grid,
 	environment:                        [4]f32,
-	spot_lights:                        [MAX_SPOT_LIGHTS]Spot_Light_Uniform,
 }
 
+@(private)
+Packed_Lighting :: struct {
+	using uniforms: Lighting_Uniforms,
+	spot_lights:    [MAX_SPOT_LIGHTS]Spot_Light_Uniform,
+}
+
+#assert(size_of(Lighting_Uniforms) <= 16 * 1024)
+#assert(size_of(Spot_Light_Uniform) * MAX_SPOT_LIGHTS <= 16 * 1024)
 #assert(size_of(Point_Light_Uniform) == 32)
 #assert(size_of(Spot_Light_Uniform) == 48)
 #assert(size_of(Directional_Light_Uniform) == 32)
@@ -91,10 +98,8 @@ Lighting_Uniforms :: struct {
 	offset_of(Lighting_Uniforms, shadow_matrix) ==
 	32 + (MAX_POINT_LIGHTS + MAX_DIRECTIONAL_LIGHTS) * 32,
 )
-#assert(
-	offset_of(Lighting_Uniforms, environment) == offset_of(Lighting_Uniforms, shadow_matrix) + 96,
-)
-#assert(offset_of(Lighting_Uniforms, spot_lights) == offset_of(Lighting_Uniforms, environment) + 16)
+#assert(offset_of(Lighting_Uniforms, grid) == offset_of(Lighting_Uniforms, shadow_matrix) + 96)
+#assert(offset_of(Lighting_Uniforms, environment) == offset_of(Lighting_Uniforms, grid) + 64 + 9 * 1024)
 
 @(private)
 light_direction :: proc(direction: emath.Vec3) -> (emath.Vec3, Error) {
@@ -136,7 +141,7 @@ pack_lighting :: proc(
 	lighting: Lighting,
 	view_origin: emath.Vec3d,
 ) -> (
-	data: Lighting_Uniforms,
+	data: Packed_Lighting,
 	err: Error,
 ) {
 	if len(lighting.point_lights) > MAX_POINT_LIGHTS ||
