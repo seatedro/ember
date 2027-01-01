@@ -120,6 +120,7 @@ load_model :: proc(
 	library: assets.Library,
 	id: assets.Asset_ID,
 	allocator := context.allocator,
+	rest_bounds: ^Model_Bounds = nil,
 ) -> (
 	model: Model,
 	err: Model_Error,
@@ -237,6 +238,9 @@ load_model :: proc(
 		} else {
 			model.meshes[i] = create_submesh(renderer, source, submesh) or_return
 		}
+	}
+	if rest_bounds != nil {
+		rest_bounds^ = rest_extents(source, rest) or_return
 	}
 	drop_geometry(&model.skeleton)
 	return
