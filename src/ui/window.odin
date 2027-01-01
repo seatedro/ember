@@ -2,6 +2,7 @@ package ui
 
 import "../draw2d"
 import "../input"
+import "core:fmt"
 import "core:strings"
 
 Window :: struct {
@@ -16,6 +17,7 @@ Window :: struct {
 @(private)
 Window_Record :: struct {
 	title:     string,
+	ordinal:   int,
 	state:     ^Window,
 	draws:     draw2d.List,
 	submitted: bool,
@@ -150,13 +152,7 @@ begin_window :: proc(
 		}
 
 		if ctx.focus_window == window.id {
-			if err = draw_error(
-				draw2d.rectangle(
-					&ctx.draws,
-					inset_rect(header, {ctx.style.border_width, ctx.style.border_width}),
-					ctx.style.section,
-				),
-			); err != .None {
+			if err = header_background(ctx, header); err != .None {
 				return {}, false, err
 			}
 		}
@@ -187,7 +183,8 @@ begin_window :: proc(
 			}
 		}
 
-		if err = window_title(ctx, header, button_width, title, detail); err != .None {
+		if err = window_title(ctx, inset_rect(header, {button_width, 0}), record, detail);
+		   err != .None {
 			return {}, false, err
 		}
 
@@ -223,20 +220,44 @@ begin_window :: proc(
 }
 
 @(private)
-window_title :: proc(
-	ctx: ^Context,
-	header: Rect,
-	button_width: f32,
-	title, detail: string,
-) -> Error {
-	bounds := inset_rect(header, {button_width, 0})
+header_background :: proc(ctx: ^Context, header: Rect) -> Error {
+	border := ctx.style.border_width / ctx.pixels_per_point
+	rect := inset_rect(header, border)
+	switch ctx.style.header {
+	case .Plain:
+		return .None
+	case .Fill:
+		color := ctx.style.section if ctx.style.section.a != 0 else ctx.style.hover
+		return draw_error(draw2d.rectangle(&ctx.draws, rect, color))
+	case .Rule:
+		rect.position.y += rect.size.y
+		rect.size.y = 1 / ctx.pixels_per_point.y
+		return draw_error(draw2d.rectangle(&ctx.draws, rect, ctx.style.line))
+	}
+	return .None
+}
+
+@(private)
+window_title :: proc(ctx: ^Context, rect: Rect, record: Window_Record, detail := "") -> Error {
+	bounds := rect
+	if ctx.style.header_index == .Ordinal {
+		buffer: [24]u8
+		number := fmt.bprintf(buffer[:], "%02d", record.ordinal)
+		font := ctx.style.number_font if ctx.style.number_font != nil else ctx.style.font
+		size, err := draw2d.measure_text(font, number, ctx.style.font_size)
+		draw_error(err) or_return
+		control_text(ctx, bounds, number, true, .Number) or_return
+		width := min(bounds.size.x, size.x + ctx.style.padding.x + ctx.style.spacing)
+		bounds.position.x += width
+		bounds.size.x -= width
+	}
 	if detail != "" {
 		size, err := draw2d.measure_text(ctx.style.font, detail, ctx.style.font_size)
 		draw_error(err) or_return
 		control_text(ctx, bounds, detail, true, .Detail, .Right) or_return
 		bounds.size.x = max(0, bounds.size.x - size.x - ctx.style.padding.x * 2)
 	}
-	return control_text(ctx, bounds, title, true, .Header)
+	return control_text(ctx, bounds, record.title, true, .Header)
 }
 
 end_window :: proc(ctx: ^Context) -> Error {
@@ -297,7 +318,7 @@ prepare_windows :: proc(ctx: ^Context, windows: []^Window) -> Error {
 	}
 
 	new_window: ID
-	for window in windows {
+	for window, i in windows {
 		record, exists := ctx.windows[window.id]
 		if !exists {
 			new_window = window.id if window.open else new_window
@@ -309,7 +330,7 @@ prepare_windows :: proc(ctx: ^Context, windows: []^Window) -> Error {
 			}
 		}
 
-		record.state = window
+		record.state, record.ordinal = window, i + 1
 		err := draw_error(draw2d.reset(&record.draws, ctx.draws.size))
 		ctx.windows[window.id] = record
 		if err != .None {

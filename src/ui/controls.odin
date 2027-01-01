@@ -68,7 +68,7 @@ checkbox :: proc(
 		text_rect.size.x = min(rect.size.x * ctx.style.label_fraction, rect.size.x - side)
 		box.position.x += text_rect.size.x
 	}
-	kind: Frame_Kind = .Checked if checked else .Field
+	kind: Frame_Kind = .Checked if checked else .Checkbox
 	if err = control_frame(ctx, box, interaction, kind); err != .None {
 		return false, err
 	}
@@ -178,7 +178,7 @@ slider :: proc(
 		control_text(ctx, label_rect, label, enabled, .Property) or_return
 		control_frame(ctx, value_rect, {}) or_return
 		text := fmt.bprintf(buffer[:], "%.*f", precision, v)
-		control_text(ctx, value_rect, text, enabled, align = .Right) or_return
+		control_text(ctx, value_rect, text, enabled, .Number, .Right) or_return
 	} else {
 		text := fmt.bprintf(buffer[:], "%s %.*f", label, precision, v)
 		control_text(ctx, label_rect, text, enabled) or_return
@@ -273,15 +273,6 @@ inset_rect :: proc(rect: Rect, padding: [2]f32) -> Rect {
 }
 
 @(private)
-Frame_Kind :: enum {
-	Field,
-	Button,
-	Checked,
-	Panel,
-	Popup,
-}
-
-@(private)
 control_frame :: proc(
 	ctx: ^Context,
 	rect: Rect,
@@ -294,12 +285,11 @@ control_frame :: proc(
 	border := style.border
 	width := style.border_width / ctx.pixels_per_point
 	switch kind {
-	case .Field:
+	case .Field, .Checkbox:
 		if style.field.a != 0 {
 			fill = style.field
 		}
-	case .Button:
-		width = {}
+	case .Button, .Dropdown:
 	case .Checked:
 		if style.selected.a != 0 {
 			fill = style.selected
@@ -309,7 +299,7 @@ control_frame :: proc(
 		if style.panel.a != 0 {
 			fill = style.panel
 		}
-		radius = 0
+		radius = style.panel_radius
 	case .Popup:
 		if style.popup.a != 0 {
 			fill = style.popup
@@ -317,6 +307,9 @@ control_frame :: proc(
 		radius = style.popup_radius
 	}
 
+	if style.frames[kind] == .Fill {
+		width = {}
+	}
 	if kind != .Checked {
 		if interaction.held {
 			fill = style.active
@@ -340,6 +333,7 @@ Text_Role :: enum {
 	Header,
 	Caption,
 	Property,
+	Number,
 	Detail,
 	Title,
 	Check,
@@ -375,6 +369,10 @@ control_text :: proc(
 	padding := style.padding.x
 	switch role {
 	case .Body:
+	case .Number:
+		if style.number_font != nil {
+			font = style.number_font
+		}
 	case .Property:
 		padding = 0
 		if style.property.a != 0 {
@@ -384,8 +382,8 @@ control_text :: proc(
 		color = style.muted
 	case .Header, .Title, .Check:
 		padding = 0
-		if style.semibold != nil {
-			font = style.semibold
+		if style.header_font != nil {
+			font = style.header_font
 		}
 		if role == .Title {
 			points = style.title_size

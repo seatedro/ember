@@ -4,12 +4,34 @@ import "../input"
 import "core:testing"
 
 @(test)
+test_theme_can_mix_square_fills_with_borders_and_a_one_pixel_header_rule :: proc(t: ^testing.T) {
+	ctx := create()
+	defer destroy(&ctx)
+	ctx.style = compact_style()
+	ctx.style.frames[.Button] = .Fill
+	ctx.style.background = {1, 0, 0, 1}
+	ctx.style.line = {0, 0, 1, 1}
+	ctx.style.header = .Rule
+	testing.expect(t, begin_frame(&ctx, {}, {200, 100}, {400, 200}, {2, 2}) == .None)
+	rect := Rect{{0, 0}, {100, 20}}
+	testing.expect(t, control_frame(&ctx, rect, {}, .Button) == .None)
+	testing.expect_value(t, len(ctx.draws.vertices), 4)
+	testing.expect_value(t, ctx.draws.vertices[0].distance_range, f32(0))
+	testing.expect_value(t, ctx.draws.vertices[0].color, ctx.style.background)
+	testing.expect(t, header_background(&ctx, rect) == .None)
+	testing.expect_value(t, ctx.draws.vertices[4].color, ctx.style.line)
+	testing.expect_value(t, ctx.draws.vertices[4].position.y, f32(19.5))
+	testing.expect_value(t, ctx.draws.vertices[6].position.y, f32(20))
+	testing.expect(t, end(&ctx) == .None)
+}
+
+@(test)
 test_property_column_tracks_style_and_the_slider_uses_its_full_row :: proc(t: ^testing.T) {
 	font := control_test_font()
 	defer delete(font.glyphs)
 	ctx := create()
 	defer destroy(&ctx)
-	ctx.style = default_style(&font)
+	ctx.style = compact_style(&font)
 	ctx.style.label_fraction = 0.5
 	state: input.State
 	input.init(&state, true, {200, 46})
@@ -35,7 +57,9 @@ test_field_border_stays_one_pixel_on_a_high_density_display :: proc(t: ^testing.
 	defer delete(font.glyphs)
 	ctx := create()
 	defer destroy(&ctx)
-	ctx.style = default_style(&font)
+	ctx.style = compact_style(&font)
+	ctx.style.border = {1, 0, 0, 1}
+	ctx.style.field = {0, 0, 1, 1}
 	testing.expect(t, begin_frame(&ctx, {}, {200, 100}, {400, 200}, {2, 2}) == .None)
 	rect := Rect{{12, 8}, {100, 18}}
 	testing.expect(t, control_frame(&ctx, rect, {}) == .None)

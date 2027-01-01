@@ -159,7 +159,7 @@ dropdown :: proc(
 		ctx.popup_offset = 0
 	}
 
-	if err = control_frame(ctx, rect, interaction, .Button); err != .None {
+	if err = control_frame(ctx, rect, interaction, .Dropdown); err != .None {
 		return false, err
 	}
 

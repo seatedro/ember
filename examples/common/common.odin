@@ -84,16 +84,16 @@ destroy_pixel_target :: proc(renderer: ^render.Renderer, target: ^Pixel_Target) 
 }
 
 Overlay :: struct {
-	renderer:  draw2d.Renderer,
-	interface: ui.Context,
-	font:      draw2d.Font,
-	semibold:  draw2d.Font,
-	fps:       f64,
-	tick:      time.Tick,
-	frame:     u64,
+	renderer:        draw2d.Renderer,
+	interface:       ui.Context,
+	font:            draw2d.Font,
+	header, numbers: draw2d.Font,
+	fps:             f64,
+	tick:            time.Tick,
+	frame:           u64,
 }
 
-init_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> bool {
+init_overlay :: proc(overlay: ^Overlay, app: ^engine.Context, theme: Theme) -> bool {
 	err: render.Error
 	overlay.renderer, err = draw2d.create(app.device)
 	if !check(err, "create overlay") {
@@ -102,30 +102,41 @@ init_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> bool {
 
 	overlay.interface = ui.create()
 	overlay.interface.clipboard = app.clipboard
-	font_error: draw2d.Font_Error
-	overlay.font, font_error = draw2d.load_font(
-		app.device,
-		"assets/fonts/inter-regular.json",
-		"assets/fonts/inter-regular.png",
-	)
-	if font_error != .None {
-		log.errorf("Load example font: %v", font_error)
+	style := &overlay.interface.style
+	style^ = theme.style
+	if !load_face(app.device, theme.body, &overlay.font) {
 		return false
 	}
-
-	overlay.semibold, font_error = draw2d.load_font(
-		app.device,
-		"assets/fonts/inter-semibold.json",
-		"assets/fonts/inter-semibold.png",
-	)
-	if font_error != .None {
-		log.errorf("Load semibold font: %v", font_error)
-		return false
+	style.font = &overlay.font
+	if theme.header != "" {
+		if !load_face(app.device, theme.header, &overlay.header) {
+			return false
+		}
+		style.header_font = &overlay.header
+	}
+	if theme.numbers != "" {
+		if !load_face(app.device, theme.numbers, &overlay.numbers) {
+			return false
+		}
+		style.number_font = &overlay.numbers
 	}
 
-	overlay.interface.style = ui.default_style(&overlay.font, &overlay.semibold)
 	overlay.tick, overlay.frame = time.tick_now(), app.frame_count
 	return true
+}
+
+@(private)
+load_face :: proc(device: ^rhi.Device, path: string, font: ^draw2d.Font) -> bool {
+	err: draw2d.Font_Error
+	font^, err = draw2d.load_font(
+		device,
+		fmt.tprintf("%s.json", path),
+		fmt.tprintf("%s.png", path),
+	)
+	if err != .None {
+		log.errorf("Load %s: %v", path, err)
+	}
+	return err == .None
 }
 
 begin_overlay :: proc(ctx: ^ui.Context, app: ^engine.Context, windows: []^ui.Window) -> bool {
@@ -161,7 +172,8 @@ draw_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> rhi.Error {
 
 destroy_overlay :: proc(overlay: ^Overlay, device: ^rhi.Device) {
 	ui.destroy(&overlay.interface)
-	check(draw2d.destroy_font(device, &overlay.semibold), "destroy semibold font")
+	check(draw2d.destroy_font(device, &overlay.header), "destroy header font")
+	check(draw2d.destroy_font(device, &overlay.numbers), "destroy number font")
 	check(draw2d.destroy_font(device, &overlay.font), "destroy font")
 	check(draw2d.destroy(&overlay.renderer), "destroy overlay")
 }

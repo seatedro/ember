@@ -620,13 +620,11 @@ draw_dock_header :: proc(ctx: ^Context, window: ^Window) -> Error {
 		rect := dock_tab_rect(ctx, node, index)
 		record := ctx.windows[id]
 		if id == node.active {
-			if err := draw_error(
-				draw2d.rectangle(&ctx.draws, inset_rect(rect, {2, 2}), ctx.style.hover),
-			); err != .None {
+			if err := header_background(ctx, rect); err != .None {
 				return err
 			}
 		}
-		if err := control_text(ctx, rect, record.title, true); err != .None {
+		if err := window_title(ctx, inset_rect(rect, {ctx.style.padding.x, 0}), record); err != .None {
 			return err
 		}
 		index += 1
