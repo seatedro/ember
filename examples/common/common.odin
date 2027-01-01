@@ -87,6 +87,7 @@ Overlay :: struct {
 	renderer:  draw2d.Renderer,
 	interface: ui.Context,
 	font:      draw2d.Font,
+	semibold:  draw2d.Font,
 	fps:       f64,
 	tick:      time.Tick,
 	frame:     u64,
@@ -104,31 +105,40 @@ init_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> bool {
 	font_error: draw2d.Font_Error
 	overlay.font, font_error = draw2d.load_font(
 		app.device,
-		"assets/fonts/press-start-2p.json",
-		"assets/fonts/press-start-2p.png",
+		"assets/fonts/inter-regular.json",
+		"assets/fonts/inter-regular.png",
 	)
 	if font_error != .None {
 		log.errorf("Load example font: %v", font_error)
 		return false
 	}
 
-	overlay.interface.style = {
-		font         = &overlay.font,
-		font_size    = 12,
-		padding      = {8, 4},
-		border_width = 2,
-		thumb_width  = 12,
-		text         = {0.88, 0.85, 0.77, 1},
-		background   = {0.14, 0.13, 0.17, 1},
-		hover        = {0.24, 0.22, 0.28, 1},
-		active       = {0.32, 0.28, 0.36, 1},
-		border       = {0.68, 0.64, 0.55, 1},
-		focus        = {0.94, 0.81, 0.49, 1},
-		disabled     = {0.5, 0.47, 0.48, 1},
-		thumb        = {0.88, 0.85, 0.77, 1},
+	overlay.semibold, font_error = draw2d.load_font(
+		app.device,
+		"assets/fonts/inter-semibold.json",
+		"assets/fonts/inter-semibold.png",
+	)
+	if font_error != .None {
+		log.errorf("Load semibold font: %v", font_error)
+		return false
 	}
+
+	overlay.interface.style = ui.default_style(&overlay.font, &overlay.semibold)
 	overlay.tick, overlay.frame = time.tick_now(), app.frame_count
 	return true
+}
+
+begin_overlay :: proc(ctx: ^ui.Context, app: ^engine.Context, windows: []^ui.Window) -> bool {
+	return check_ui(
+		ui.begin_frame(
+			ctx,
+			app.input^,
+			app.window_size,
+			{app.width, app.height},
+			app.content_scale,
+			windows,
+		),
+	)
 }
 
 draw_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> rhi.Error {
@@ -151,6 +161,7 @@ draw_overlay :: proc(overlay: ^Overlay, app: ^engine.Context) -> rhi.Error {
 
 destroy_overlay :: proc(overlay: ^Overlay, device: ^rhi.Device) {
 	ui.destroy(&overlay.interface)
+	check(draw2d.destroy_font(device, &overlay.semibold), "destroy semibold font")
 	check(draw2d.destroy_font(device, &overlay.font), "destroy font")
 	check(draw2d.destroy(&overlay.renderer), "destroy overlay")
 }
@@ -175,8 +186,7 @@ info_panel :: proc(
 	}
 
 	ctx := &overlay.interface
-	size := [2]f32{f32(app.window_size.x), f32(app.window_size.y)}
-	if !check_ui(ui.begin(ctx, app.input^, size, size, {window})) {
+	if !begin_overlay(ctx, app, {window}) {
 		return false
 	}
 

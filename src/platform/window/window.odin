@@ -130,3 +130,8 @@ size :: proc(window: ^Window) -> [2]i32 {
 	width, height := glfw.GetWindowSize(window.handle)
 	return {width, height}
 }
+
+content_scale :: proc(window: ^Window) -> [2]f32 {
+	x, y := glfw.GetWindowContentScale(window.handle)
+	return {x, y}
+}

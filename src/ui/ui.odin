@@ -28,6 +28,11 @@ Capture :: struct {
 	mouse, keyboard: bool,
 }
 
+Focus_Source :: enum {
+	Pointer,
+	Keyboard,
+}
+
 Context :: struct {
 	docking_enabled:                                          bool,
 	restored_order:                                           [dynamic]ID,
@@ -50,6 +55,7 @@ Context :: struct {
 	hover_since:                                              time.Tick,
 	clipboard:                                                input.Clipboard,
 	style:                                                    Style,
+	pixels_per_point:                                         [2]f32,
 	draws:                                                    draw2d.List,
 	hot, active, focus:                                       ID,
 	capture:                                                  Capture,
@@ -66,6 +72,7 @@ Context :: struct {
 	scrolls:                                                  [dynamic]Scroll_Frame,
 	wheel_consumed:                                           bool,
 	focus_moved:                                              bool,
+	focus_source:                                             Focus_Source,
 }
 
 create :: proc(allocator := context.allocator) -> Context {
@@ -92,11 +99,47 @@ id :: proc(name: string, parent: ID = 0) -> ID {
 	return ID(result) if result != 0 else ID(1)
 }
 
+// Window coordinates can already be points (Retina) or framebuffer pixels (X11).
+begin_frame :: proc(
+	ctx: ^Context,
+	state: input.State,
+	window_size, framebuffer_size: [2]i32,
+	content_scale: [2]f32,
+	windows: []^Window = nil,
+	scale: f32 = 1,
+) -> Error {
+	if !finite(scale) || scale <= 0 {
+		return .Invalid_Frame
+	}
+
+	density := content_scale * scale
+	for d in density {
+		if !finite(d) || d <= 0 {
+			return .Invalid_Frame
+		}
+	}
+
+	points := [2]f32{f32(framebuffer_size.x), f32(framebuffer_size.y)} / density
+	input_size := [2]f32{f32(window_size.x), f32(window_size.y)}
+	return start_frame(ctx, state, points, input_size, windows, density)
+}
+
 begin :: proc(
 	ctx: ^Context,
 	state: input.State,
 	size, input_size: [2]f32,
 	windows: []^Window = nil,
+) -> Error {
+	return start_frame(ctx, state, size, input_size, windows, {1, 1})
+}
+
+@(private)
+start_frame :: proc(
+	ctx: ^Context,
+	state: input.State,
+	size, input_size: [2]f32,
+	windows: []^Window,
+	density: [2]f32,
 ) -> Error {
 	if ctx.frame_active ||
 	   !valid_rect({size = size}) ||
@@ -122,12 +165,10 @@ begin :: proc(
 	clear(&ctx.order)
 	clear(&ctx.seen)
 	ctx.raw_input = state
-	ctx.pointer =
-		state.mouse_position *
-		[2]f64{f64(size.x) / f64(input_size.x), f64(size.y) / f64(input_size.y)}
-	ctx.press_pointer =
-		state.mouse_press_position[.Left] *
-		[2]f64{f64(size.x) / f64(input_size.x), f64(size.y) / f64(input_size.y)}
+	ctx.pixels_per_point = density
+	ratio := [2]f64{f64(size.x) / f64(input_size.x), f64(size.y) / f64(input_size.y)}
+	ctx.pointer = state.mouse_position * ratio
+	ctx.press_pointer = state.mouse_press_position[.Left] * ratio
 	ctx.cursor = .Arrow
 	ctx.hot = 0
 	ctx.pointer_over = false
@@ -140,7 +181,12 @@ begin :: proc(
 		return err
 	}
 	ctx.frame_active = true
+	update_input(ctx, state)
+	return .None
+}
 
+@(private)
+update_input :: proc(ctx: ^Context, state: input.State) {
 	if !state.focused {
 		ctx.active, ctx.focus = 0, 0
 		ctx.window_drag = {}
@@ -149,7 +195,7 @@ begin :: proc(
 		ctx.hover_window = 0
 		ctx.mouse_owned = {}
 		ctx.key_owned = {}
-		return .None
+		return
 	}
 
 	for button, key in state.keys {
@@ -165,6 +211,7 @@ begin :: proc(
 	}
 
 	if input.mouse_pressed(&ctx.raw_input, .Left) {
+		ctx.focus_source = .Pointer
 		ctx.focus = 0
 		if ctx.popup != 0 &&
 		   !contains(ctx.popup_bounds, ctx.pointer) &&
@@ -186,6 +233,7 @@ begin :: proc(
 	}
 
 	if key_action(ctx, .Tab) {
+		ctx.focus_source = .Keyboard
 		ctx.popup = 0
 		ctx.focus_moved = true
 		ctx.navigation_used = len(ctx.previous_order) > 0
@@ -210,8 +258,6 @@ begin :: proc(
 			ctx.focus = ctx.previous_order[index]
 		}
 	}
-
-	return .None
 }
 
 region :: proc(ctx: ^Context, rect: Rect) -> Error {

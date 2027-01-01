@@ -83,6 +83,19 @@ rectangle :: proc(list: ^List, rect: Rect, color: [4]f32) -> Error {
 	return quad(list, rect, {}, color)
 }
 
+rounded_rectangle :: proc(list: ^List, rect: Rect, radius: f32, color: [4]f32) -> Error {
+	if !finite(radius) || radius < 0 {
+		return .Invalid_Draw
+	}
+	if radius == 0 || rect.size.x <= 0 || rect.size.y <= 0 {
+		return rectangle(list, rect, color)
+	}
+
+	r := min(radius, min(rect.size.x, rect.size.y) / 2)
+	// Negative ranges encode a corner radius as a fraction of the quad width.
+	return append_quad(list, rect, {}, color, {0, 0}, {1, 1}, -r / rect.size.x)
+}
+
 quad :: proc(
 	list: ^List,
 	rect: Rect,
@@ -103,7 +116,7 @@ append_quad :: proc(
 	uv_min, uv_max: [2]f32,
 	distance_range: f32,
 ) -> Error {
-	if len(list.clips) == 0 || !valid_rect(rect) || !finite(distance_range) || distance_range < 0 {
+	if len(list.clips) == 0 || !valid_rect(rect) || !finite(distance_range) {
 		return .Invalid_Draw
 	}
 

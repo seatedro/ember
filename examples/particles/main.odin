@@ -70,8 +70,8 @@ init :: proc(app: ^engine.Context, userdata: rawptr) -> bool {
 		bloom_strength = 0.35,
 		window = {
 			id = ui.id("particles"),
-			bounds = {{24, 24}, {312, 536}},
-			minimum_size = {264, 140},
+			bounds = {{24, 24}, {280, 298}},
+			minimum_size = {280, 140},
 			open = true,
 		},
 	}

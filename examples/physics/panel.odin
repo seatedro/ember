@@ -77,9 +77,7 @@ build_ui :: proc(app: ^engine.Context, game: ^State) -> bool {
 		panel.window.open = !panel.window.open
 	}
 
-	size := [2]f32{f32(app.window_size.x), f32(app.window_size.y)}
-	windows := [1]^ui.Window{&panel.window}
-	if !common.check_ui(ui.begin(ctx, app.input^, size, size, windows[:])) {
+	if !common.begin_overlay(ctx, app, {&panel.window}) {
 		return false
 	}
 

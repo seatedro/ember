@@ -4,6 +4,46 @@ import "../rhi"
 import "core:testing"
 
 @(test)
+test_rounded_rectangles_share_a_batch_and_fit_the_short_side :: proc(t: ^testing.T) {
+	list := create_list()
+	defer destroy_list(&list)
+	testing.expect(t, reset(&list, {200, 100}) == .None)
+	bounds := Rect{{0, 0}, {100, 20}}
+	testing.expect(t, rounded_rectangle(&list, bounds, -1, {}) == .Invalid_Draw)
+	testing.expect(t, rounded_rectangle(&list, bounds, 20, {}) == .None)
+	testing.expect(t, rounded_rectangle(&list, bounds, 0, {}) == .None)
+	testing.expect_value(t, len(list.batches), 1)
+	testing.expect_value(t, list.vertices[0].distance_range, f32(-0.1))
+	testing.expect_value(t, list.vertices[4].distance_range, f32(0))
+}
+
+@(test)
+test_ui_font_has_tabular_digits_and_snaps_the_baseline_not_the_glyph_bounds :: proc(
+	t: ^testing.T,
+) {
+	font, err := parse_font(transmute([]u8)#load("../../assets/fonts/inter-regular.json", string))
+	testing.expect(t, err == .None)
+	if err != .None {
+		return
+	}
+	defer delete(font.glyphs)
+	defer delete(font.kerning)
+	for digit in "123456789" {
+		testing.expect_value(t, font.glyphs[digit].advance, font.glyphs['0'].advance)
+	}
+
+	list := create_list()
+	defer destroy_list(&list)
+	font.texture.generation = 1
+	testing.expect(t, reset(&list, {100, 100}) == .None)
+	testing.expect(t, text(&list, &font, "AA", {1.4, 0}, 11, pixels_per_point = {2, 2}) == .None)
+	first := list.vertices[0].position
+	testing.expect_value(t, first, [2]f32{1.5, 10.5} + font.glyphs['A'].plane.position * 11)
+	advance := (font.glyphs['A'].advance + font.kerning[{'A', 'A'}]) * 11
+	testing.expect(t, abs(list.vertices[4].position.x - first.x - advance) < 0.0001)
+}
+
+@(test)
 test_clip_order_and_scale :: proc(t: ^testing.T) {
 	list := create_list()
 	defer destroy_list(&list)

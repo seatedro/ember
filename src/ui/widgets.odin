@@ -4,8 +4,16 @@ import "../draw2d"
 import "../input"
 import "../rhi"
 import "core:time"
+import "core:unicode/utf8"
 
-label :: proc(ctx: ^Context, rect: Rect, value: string, enabled := true) -> Error {
+label :: proc(
+	ctx: ^Context,
+	rect: Rect,
+	value: string,
+	enabled := true,
+	role: Text_Role = .Body,
+	align: Align = .Left,
+) -> Error {
 	if !ctx.frame_active || !valid_rect(rect) {
 		return .Invalid_Frame
 	}
@@ -14,7 +22,7 @@ label :: proc(ctx: ^Context, rect: Rect, value: string, enabled := true) -> Erro
 		return err
 	}
 
-	return control_text(ctx, rect, value, enabled)
+	return control_text(ctx, rect, value, enabled, role, align)
 }
 
 image :: proc(
@@ -151,23 +159,22 @@ dropdown :: proc(
 		ctx.popup_offset = 0
 	}
 
-	if err = control_frame(ctx, rect, interaction, enabled); err != .None {
+	if err = control_frame(ctx, rect, interaction, .Button); err != .None {
 		return false, err
 	}
 
 	text_rect := rect
-	icon_width := ctx.style.font_size + ctx.style.padding.x * 2 + ctx.style.border_width * 2
+	icon_width := max(ctx.style.control_height, ctx.style.font_size)
 	text_rect.size.x = max(rect.size.x - icon_width, 0)
 	if err = control_text(ctx, text_rect, items[selected^], enabled); err != .None {
 		return false, err
 	}
 
-	arrow_rect := Rect {
-		rect.position + [2]f32{text_rect.size.x, 0},
-		{rect.size.x - text_rect.size.x, rect.size.y},
-	}
-	if err = control_text(ctx, arrow_rect, "-" if ctx.popup == widget else "+", enabled);
-	   err != .None {
+	arrow_rect := rect
+	arrow_rect.position.x += text_rect.size.x
+	arrow_rect.size.x -= text_rect.size.x
+	arrow := '⌃' if ctx.popup == widget else '⌄'
+	if err = caret(ctx, arrow_rect, arrow, enabled); err != .None {
 		return false, err
 	}
 
@@ -234,7 +241,7 @@ dropdown :: proc(
 	defer {
 		end_overlay(ctx)
 	}
-	if err = control_frame(ctx, bounds, {}, true); err != .None {
+	if err = control_frame(ctx, bounds, {}, .Popup); err != .None {
 		return false, err
 	}
 
@@ -284,6 +291,23 @@ dropdown :: proc(
 	return previous != selected^, .None
 }
 
+@(private)
+caret :: proc(ctx: ^Context, rect: Rect, arrow: rune, enabled: bool) -> Error {
+	font := ctx.style.font
+	glyph, found := font.glyphs[arrow]
+	if !found {
+		symbol := "-" if arrow == '⌄' else "+"
+		return control_text(ctx, rect, symbol, enabled, align = .Center)
+	}
+
+	bounds := rect
+	center := glyph.plane.position.y + glyph.plane.size.y / 2
+	bounds.position.y -=
+		(font.ascender + center - font.line_height / 2) * ctx.style.caption_size / font.em_size
+	bytes, count := utf8.encode_rune(arrow)
+	return control_text(ctx, bounds, string(bytes[:count]), enabled, .Caption, .Center)
+}
+
 tooltip :: proc(
 	ctx: ^Context,
 	widget: ID,
@@ -327,7 +351,7 @@ tooltip :: proc(
 		end_overlay(ctx)
 	}
 	bounds := Rect{position, size}
-	if err := control_frame(ctx, bounds, {}, true); err != .None {
+	if err := control_frame(ctx, bounds, {}, .Popup); err != .None {
 		return err
 	}
 

@@ -3,6 +3,7 @@ package draw2d
 import "../image"
 import "../rhi"
 import "core:encoding/json"
+import "core:math"
 import "core:mem"
 import "core:os"
 
@@ -237,20 +238,22 @@ text :: proc(
 	position: [2]f32,
 	size: f32,
 	color: [4]f32 = {1, 1, 1, 1},
+	pixels_per_point: [2]f32 = {},
 ) -> Error {
 	if font.texture.generation == 0 ||
+	   font.distance_range < 0 ||
 	   len(list.clips) == 0 ||
 	   !finite(position.x) ||
 	   !finite(position.y) {
 		return .Invalid_Draw
 	}
 
-	_, err := layout_text(font, value, size, list, position, color)
+	_, err := layout_text(font, value, size, list, position, color, pixels_per_point)
 	return err
 }
 
 measure_text :: proc(font: ^Font, value: string, size: f32) -> ([2]f32, Error) {
-	return layout_text(font, value, size, nil, {}, {})
+	return layout_text(font, value, size, nil, {}, {}, {})
 }
 
 @(private)
@@ -261,6 +264,7 @@ layout_text :: proc(
 	list: ^List,
 	position: [2]f32,
 	color: [4]f32,
+	pixels_per_point: [2]f32,
 ) -> (
 	[2]f32,
 	Error,
@@ -274,6 +278,10 @@ layout_text :: proc(
 	}
 
 	scale := size / font.em_size
+	start := position
+	if pixels_per_point.x > 0 {
+		start.x = math.round(position.x * pixels_per_point.x) / pixels_per_point.x
+	}
 	pen: [2]f32
 	width: f32
 	previous: rune
@@ -309,10 +317,11 @@ layout_text :: proc(
 
 		pen.x += font.kerning[{previous, codepoint}] * scale
 		if list != nil && glyph.plane.size.x > 0 && glyph.plane.size.y > 0 {
-			rect := Rect {
-				position = position + pen + [2]f32{0, font.ascender * scale} + glyph.plane.position * scale,
-				size     = glyph.plane.size * scale,
+			origin := start + pen + [2]f32{0, font.ascender * scale}
+			if pixels_per_point.y > 0 {
+				origin.y = math.round(origin.y * pixels_per_point.y) / pixels_per_point.y
 			}
+			rect := Rect{origin + glyph.plane.position * scale, glyph.plane.size * scale}
 			if err := append_quad(
 				list,
 				rect,

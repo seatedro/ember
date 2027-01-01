@@ -44,7 +44,16 @@ Window_Drag :: struct {
 	edges:          Window_Edges,
 }
 
-begin_window :: proc(ctx: ^Context, window: ^Window, title: string) -> (Rect, bool, Error) {
+begin_window :: proc(
+	ctx: ^Context,
+	window: ^Window,
+	title: string,
+	detail := "",
+) -> (
+	Rect,
+	bool,
+	Error,
+) {
 	if !ctx.frame_active ||
 	   ctx.current_window != 0 ||
 	   ctx.in_overlay ||
@@ -95,8 +104,7 @@ begin_window :: proc(ctx: ^Context, window: ^Window, title: string) -> (Rect, bo
 		if err = region(ctx, bounds); err != .None {
 			return {}, false, err
 		}
-		if err = control_frame(ctx, bounds, {focused = ctx.focus_window == window.id}, true);
-		   err != .None {
+		if err = control_frame(ctx, bounds, {}, .Panel); err != .None {
 			return {}, false, err
 		}
 		if err = draw_dock_header(ctx, window); err != .None {
@@ -137,29 +145,30 @@ begin_window :: proc(ctx: ^Context, window: ^Window, title: string) -> (Rect, bo
 			return {}, false, err
 		}
 
-		focused := ctx.focus_window == window.id
-		if err = control_frame(ctx, bounds, {focused = focused}, true); err != .None {
+		if err = control_frame(ctx, bounds, {}, .Panel); err != .None {
 			return {}, false, err
 		}
 
-		if focused {
+		if ctx.focus_window == window.id {
 			if err = draw_error(
 				draw2d.rectangle(
 					&ctx.draws,
 					inset_rect(header, {ctx.style.border_width, ctx.style.border_width}),
-					ctx.style.hover,
+					ctx.style.section,
 				),
 			); err != .None {
 				return {}, false, err
 			}
 		}
 
-		if err = control_text(ctx, collapse_rect, "+" if window.collapsed else "-", true);
+		if err = caret(ctx, collapse_rect, '›' if window.collapsed else '⌄', true);
 		   err != .None {
 			return {}, false, err
 		}
 
-		if err = control_text(ctx, close_rect, "x", true); err != .None {
+		role: Text_Role = .Body if close.hovered || ctx.style.muted.a == 0 else .Detail
+		symbol := "×" if '×' in ctx.style.font.glyphs else "x"
+		if err = control_text(ctx, close_rect, symbol, true, role, .Center); err != .None {
 			return {}, false, err
 		}
 
@@ -178,11 +187,7 @@ begin_window :: proc(ctx: ^Context, window: ^Window, title: string) -> (Rect, bo
 			}
 		}
 
-		title_rect := Rect {
-			header.position + [2]f32{button_width, 0},
-			{header.size.x - button_width * 2, header_height},
-		}
-		if err = control_text(ctx, title_rect, title, true); err != .None {
+		if err = window_title(ctx, header, button_width, title, detail); err != .None {
 			return {}, false, err
 		}
 
@@ -208,16 +213,30 @@ begin_window :: proc(ctx: ^Context, window: ^Window, title: string) -> (Rect, bo
 		bounds.position + [2]f32{0, header_height},
 		{bounds.size.x, bounds.size.y - header_height},
 	}
-	body = inset_rect(
-		body,
-		ctx.style.padding + [2]f32{ctx.style.border_width, ctx.style.border_width},
-	)
+	body = inset_rect(body, window_padding(ctx))
 	if err = draw_error(draw2d.push_clip(&ctx.draws, body)); err != .None {
 		return {}, false, err
 	}
 
 	body_open = true
 	return body, true, .None
+}
+
+@(private)
+window_title :: proc(
+	ctx: ^Context,
+	header: Rect,
+	button_width: f32,
+	title, detail: string,
+) -> Error {
+	bounds := inset_rect(header, {button_width, 0})
+	if detail != "" {
+		size, err := draw2d.measure_text(ctx.style.font, detail, ctx.style.font_size)
+		draw_error(err) or_return
+		control_text(ctx, bounds, detail, true, .Detail, .Right) or_return
+		bounds.size.x = max(0, bounds.size.x - size.x - ctx.style.padding.x * 2)
+	}
+	return control_text(ctx, bounds, title, true, .Header)
 }
 
 end_window :: proc(ctx: ^Context) -> Error {
@@ -724,7 +743,18 @@ window_visible_bounds :: proc(ctx: ^Context, window: ^Window) -> Rect {
 
 @(private)
 window_header_height :: proc(ctx: ^Context) -> f32 {
+	if ctx.style.header_height > 0 {
+		return ctx.style.header_height
+	}
 	return ctx.style.font_size + 2 * (ctx.style.padding.y + ctx.style.border_width)
+}
+
+@(private)
+window_padding :: proc(ctx: ^Context) -> [2]f32 {
+	if ctx.style.panel_padding > 0 {
+		return {ctx.style.panel_padding, ctx.style.panel_padding}
+	}
+	return ctx.style.padding + [2]f32{ctx.style.border_width, ctx.style.border_width}
 }
 
 @(private)

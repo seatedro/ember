@@ -69,6 +69,29 @@ next :: proc(layout: ^Layout, extent: f32) -> (Rect, Error) {
 	return rect, .None
 }
 
+property_row :: proc(
+	ctx: ^Context,
+	column: ^Layout,
+	name: string,
+	split: Maybe(f32) = nil,
+) -> (
+	value: Rect,
+	err: Error,
+) {
+	fraction := split.? or_else ctx.style.label_fraction
+	if column.axis != .Column || !(fraction >= 0 && fraction <= 1) {
+		return {}, .Invalid_Layout
+	}
+
+	row := next(column, ctx.style.control_height) or_return
+	caption := row
+	caption.size.x *= fraction
+	label(ctx, caption, name, role = .Property) or_return
+	row.position.x += caption.size.x
+	row.size.x -= caption.size.x
+	return row, .None
+}
+
 @(private)
 finite :: proc(value: f32) -> bool {
 	return !math.is_nan(value) && !math.is_inf(value)
