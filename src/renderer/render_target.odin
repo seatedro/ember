@@ -9,6 +9,7 @@ Render_Target :: struct {
 }
 
 Render_Target_Desc :: rhi.Render_Target_Desc
+MSAA :: rhi.MSAA
 Viewport :: rhi.Viewport
 Load_Op :: rhi.Load_Op
 

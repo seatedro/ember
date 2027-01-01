@@ -24,6 +24,7 @@ Device :: struct {
 	encoder:          ^MTL.RenderCommandEncoder,
 	pass_size:        [2]i32,
 	pass_format:      int,
+	pass_msaa:        types.MSAA,
 	pass_cube:        bool,
 	submitted:        [3]^MTL.CommandBuffer,
 	submission_index: int,
@@ -38,7 +39,8 @@ Shader :: struct {
 }
 
 Pipeline :: struct {
-	states:                             [5]^MTL.RenderPipelineState,
+	states:                             [types.MSAA][5]^MTL.RenderPipelineState,
+	descriptor:                         ^MTL.RenderPipelineDescriptor,
 	requirements:                       types.Pipeline_Requirements,
 	vertex_bindings, fragment_bindings: Stage_Bindings,
 	depth:                              ^MTL.DepthStencilState,
@@ -58,9 +60,11 @@ Texture :: struct {
 }
 
 Render_Target :: struct {
-	color: Texture,
-	depth: ^MTL.Texture,
-	size:  [2]i32,
+	color:              Texture,
+	depth:              ^MTL.Texture,
+	size:               [2]i32,
+	msaa:               types.MSAA,
+	ms_color, ms_depth: ^MTL.Texture,
 }
 
 create_device :: proc(surface: Device_Context) -> (Device, types.Error) {
@@ -335,7 +339,6 @@ create_pipeline :: proc(
 	pool := NS.AutoreleasePool.alloc()->init()
 	defer pool->drain()
 	desc := MTL.RenderPipelineDescriptor.alloc()->init()
-	defer desc->release()
 	desc->setVertexFunction(vertex.function)
 	desc->setFragmentFunction(fragment.function)
 	desc->setDepthAttachmentPixelFormat(.Depth32Float)
@@ -346,7 +349,6 @@ create_pipeline :: proc(
 	desc->setVertexDescriptor(layout)
 
 	color := desc->colorAttachments()->object(0)
-	color->setPixelFormat(.BGRA8Unorm)
 	color->setBlendingEnabled(settings.blend.enabled)
 	color->setSourceRGBBlendFactor(BLEND_FACTORS[settings.blend.src_factor_rgb])
 	color->setDestinationRGBBlendFactor(BLEND_FACTORS[settings.blend.dst_factor_rgb])
@@ -356,7 +358,8 @@ create_pipeline :: proc(
 	color->setAlphaBlendOperation(BLEND_OPS[settings.blend.op_alpha])
 
 	native := Pipeline {
-		settings = settings,
+		settings   = settings,
+		descriptor = desc,
 	}
 	success := false
 	defer {
@@ -365,8 +368,6 @@ create_pipeline :: proc(
 		}
 	}
 
-	// An RHI pipeline can draw to the window or any supported target format.
-	// Build every state now so no draw has to compile shaders later.
 	for format, i in COLOR_FORMATS {
 		if settings.depth_only != (i == 4) {
 			continue
@@ -382,7 +383,7 @@ create_pipeline :: proc(
 			report_error(label, error)
 			return {}, .Pipeline_Link_Failed
 		}
-		native.states[i] = state
+		native.states[.Off][i] = state
 		if i != 0 && i != 4 {
 			continue
 		}
@@ -575,10 +576,15 @@ reflect_bindings :: proc(
 }
 
 destroy_pipeline :: proc(device: ^Device, native: ^Pipeline) -> types.Error {
-	for state in native.states {
-		if state != nil {
-			state->release()
+	for states in native.states {
+		for state in states {
+			if state != nil {
+				state->release()
+			}
 		}
+	}
+	if native.descriptor != nil {
+		native.descriptor->release()
 	}
 	if native.depth != nil {
 		native.depth->release()
@@ -589,6 +595,26 @@ destroy_pipeline :: proc(device: ^Device, native: ^Pipeline) -> types.Error {
 
 pipeline_requirements :: proc(pipeline: Pipeline) -> types.Pipeline_Requirements {
 	return pipeline.requirements
+}
+
+@(private)
+set_attachment :: proc(
+	attachment: ^MTL.RenderPassAttachmentDescriptor,
+	texture, multisample: ^MTL.Texture,
+	load: types.Load_Op,
+	face, mip_level: u32,
+) {
+	attachment->setSlice(NS.UInteger(face))
+	attachment->setLevel(NS.UInteger(mip_level))
+	attachment->setLoadAction(.Clear if load == .Clear else .Load)
+	if multisample != nil {
+		attachment->setTexture(multisample)
+		attachment->setResolveTexture(texture)
+		attachment->setStoreAction(.StoreAndMultisampleResolve)
+	} else {
+		attachment->setTexture(texture)
+		attachment->setStoreAction(.Store)
+	}
 }
 
 begin_pass :: proc(
@@ -606,6 +632,7 @@ begin_pass :: proc(
 	depth_texture := device.depth
 	device.pass_size = device.size
 	device.pass_format = 0
+	device.pass_msaa = target.msaa
 	device.pass_cube =
 		target.color.object != nil && target.color.object->textureType() == .TypeCube
 	if target.depth != nil {
@@ -614,19 +641,14 @@ begin_pass :: proc(
 		device.pass_size = {max(target.size.x >> mip_level, 1), max(target.size.y >> mip_level, 1)}
 		device.pass_format = int(target.color.format) + 1 if target.color.object != nil else 4
 	}
-	attachment->setTexture(color_texture)
-	attachment->setSlice(NS.UInteger(face))
-	attachment->setLevel(NS.UInteger(mip_level))
-	attachment->setLoadAction(.Clear if color_load == .Clear else .Load)
-	attachment->setStoreAction(.Store)
+
+	set_attachment(attachment, color_texture, target.ms_color, color_load, face, mip_level)
 	attachment->setClearColor({f64(color.r), f64(color.g), f64(color.b), f64(color.a)})
+
 	depth_attachment := desc->depthAttachment()
-	depth_attachment->setTexture(depth_texture)
-	depth_attachment->setLevel(NS.UInteger(mip_level))
-	depth_attachment->setSlice(NS.UInteger(face))
-	depth_attachment->setLoadAction(.Clear if depth_load == .Clear else .Load)
-	depth_attachment->setStoreAction(.Store)
+	set_attachment(depth_attachment, depth_texture, target.ms_depth, depth_load, face, mip_level)
 	depth_attachment->setClearDepth(depth)
+
 	device.encoder = device.command->renderCommandEncoderWithDescriptor(desc)
 	if device.encoder == nil {
 		return .Backend_Failed
@@ -653,9 +675,27 @@ end_pass :: proc(device: ^Device) -> types.Error {
 	return .None
 }
 
+@(private)
+bind_pipeline_state :: proc(device: ^Device, pipeline: ^Pipeline) -> types.Error {
+	state := &pipeline.states[device.pass_msaa][device.pass_format]
+	if state^ == nil {
+		desc := pipeline.descriptor
+		desc->colorAttachments()->object(0)->setPixelFormat(COLOR_FORMATS[device.pass_format])
+		desc->setRasterSampleCount(NS.UInteger(types.sample_count(device.pass_msaa)))
+		variant, error := device.gpu->newRenderPipelineStateWithDescriptor(desc)
+		if variant == nil {
+			report_error("multisample pipeline", error)
+			return .Pipeline_Link_Failed
+		}
+		state^ = variant
+	}
+	device.encoder->setRenderPipelineState(state^)
+	return .None
+}
+
 draw_indexed :: proc(
 	device: ^Device,
-	pipeline: Pipeline,
+	pipeline: ^Pipeline,
 	vertex: Buffer,
 	vertex_offset: u64,
 	instance: Buffer,
@@ -689,7 +729,7 @@ draw_indexed :: proc(
 			NS.Integer(height),
 		},
 	)
-	encoder->setRenderPipelineState(pipeline.states[device.pass_format])
+	bind_pipeline_state(device, pipeline) or_return
 	encoder->setDepthStencilState(pipeline.depth)
 	encoder->setCullMode(CULL_MODES[pipeline.settings.raster.cull])
 	encoder->setFrontFacingWinding(
@@ -859,10 +899,55 @@ create_render_target :: proc(
 	Render_Target,
 	types.Error,
 ) {
-	return {color = color, depth = depth.object, size = {desc.width, desc.height}}, .None
+	target := Render_Target {
+		color = color,
+		depth = depth.object,
+		size  = {desc.width, desc.height},
+		msaa  = desc.msaa,
+	}
+	if desc.msaa == .Off {
+		return target, .None
+	}
+
+	samples := NS.UInteger(types.sample_count(desc.msaa))
+	if !device.gpu->supportsTextureSampleCount(samples) {
+		return {}, .Unsupported_Usage
+	}
+
+	pool := NS.AutoreleasePool.alloc()->init()
+	defer pool->drain()
+	texture := MTL.TextureDescriptor.alloc()->init()
+	defer texture->release()
+	texture->setTextureType(.Type2DMultisample)
+	texture->setSampleCount(samples)
+	texture->setWidth(NS.UInteger(desc.width))
+	texture->setHeight(NS.UInteger(desc.height))
+	texture->setStorageMode(.Private)
+	texture->setUsage({.RenderTarget})
+
+	texture->setPixelFormat(.Depth32Float)
+	target.ms_depth = device.gpu->newTextureWithDescriptor(texture)
+	if target.ms_depth == nil {
+		return {}, .Allocation_Failed
+	}
+	if !desc.depth_only {
+		texture->setPixelFormat(color.object->pixelFormat())
+		target.ms_color = device.gpu->newTextureWithDescriptor(texture)
+		if target.ms_color == nil {
+			destroy_render_target(device, &target)
+			return {}, .Allocation_Failed
+		}
+	}
+	return target, .None
 }
 
 destroy_render_target :: proc(device: ^Device, native: ^Render_Target) -> types.Error {
+	if native.ms_depth != nil {
+		native.ms_depth->release()
+	}
+	if native.ms_color != nil {
+		native.ms_color->release()
+	}
 	native^ = {}
 	return .None
 }

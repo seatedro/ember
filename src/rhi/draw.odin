@@ -185,9 +185,7 @@ validate_indexed_range :: proc(
 // Indices must point at initialized vertices in the bound stream. The RHI
 // checks the index byte range but can't read GPU indices back.
 draw_indexed :: proc(device: ^Device, desc: Draw_Indexed_Desc) -> Error {
-	if err := validate_device(device); err != .None {
-		return err
-	}
+	validate_device(device) or_return
 
 	if !device.pass_active {
 		return .Invalid_Pass
@@ -286,7 +284,7 @@ draw_indexed :: proc(device: ^Device, desc: Draw_Indexed_Desc) -> Error {
 
 	return backend.draw_indexed(
 		&device.native,
-		pipeline.native,
+		&pipeline.native,
 		vertex.native,
 		bindings.vertex_offset,
 		instance,
