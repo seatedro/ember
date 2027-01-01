@@ -276,8 +276,20 @@ Scissor :: struct {
 	x, y, width, height: i32,
 }
 
+MSAA :: enum {
+	Off,
+	X2,
+	X4,
+	X8,
+}
+
+sample_count :: proc(msaa: MSAA) -> u32 {
+	return 1 << u32(msaa)
+}
+
 Render_Target_Desc :: struct {
 	kind:          Texture_Kind,
+	msaa:          MSAA,
 	mip_levels:    u32,
 	depth_only:    bool,
 	color_format:  Texture_Format,

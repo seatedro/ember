@@ -12,6 +12,7 @@ SHADER_LANGUAGE :: types.Shader_Language.GLSL
 Device :: struct {
 	platform_context: Device_Context,
 	clip_fixup:       bool,
+	pass_target:      Render_Target,
 }
 
 @(private = "file")
@@ -30,6 +31,21 @@ Render_Target :: struct {
 	srgb:         bool,
 	color, depth: Texture,
 	framebuffer:  u32,
+	msaa:         Multisample_Target,
+}
+
+Multisample_Target :: struct {
+	framebuffer:   u32,
+	color, depth:  u32,
+	width, height: i32,
+}
+
+@(private)
+INTERNAL_FORMATS := [types.Texture_Format]u32 {
+	.RGBA8      = gl.RGBA8,
+	.RGBA8_SRGB = gl.SRGB8_ALPHA8,
+	.RGBA16F    = gl.RGBA16F,
+	.Depth32F   = gl.DEPTH_COMPONENT32F,
 }
 
 Shader :: struct {
@@ -80,11 +96,6 @@ create_device :: proc(platform_context: Device_Context) -> (Device, types.Error)
 	   gl.impl_BindFramebuffer == nil ||
 	   gl.impl_FramebufferTexture2D == nil ||
 	   gl.impl_CheckFramebufferStatus == nil ||
-	   gl.impl_GenRenderbuffers == nil ||
-	   gl.impl_DeleteRenderbuffers == nil ||
-	   gl.impl_BindRenderbuffer == nil ||
-	   gl.impl_RenderbufferStorage == nil ||
-	   gl.impl_FramebufferRenderbuffer == nil ||
 	   gl.impl_DrawBuffer == nil ||
 	   gl.impl_ReadBuffer == nil ||
 	   gl.impl_GetIntegerv == nil ||
@@ -308,6 +319,109 @@ destroy_buffer :: proc(device: ^Device, native: ^Buffer) -> types.Error {
 	return .None
 }
 
+@(private)
+attach_textures :: proc(target: Render_Target, face, mip_level: u32) {
+	kind := u32(
+		gl.TEXTURE_CUBE_MAP_POSITIVE_X + face if target.depth.kind == .Cube else gl.TEXTURE_2D,
+	)
+	gl.impl_FramebufferTexture2D(
+		gl.FRAMEBUFFER,
+		gl.DEPTH_ATTACHMENT,
+		kind,
+		target.depth.id,
+		i32(mip_level),
+	)
+	if target.color.id != 0 {
+		gl.impl_FramebufferTexture2D(
+			gl.FRAMEBUFFER,
+			gl.COLOR_ATTACHMENT0,
+			kind,
+			target.color.id,
+			i32(mip_level),
+		)
+	}
+}
+
+@(private)
+attach_renderbuffer :: proc(
+	id: ^u32,
+	desc: types.Render_Target_Desc,
+	format: types.Texture_Format,
+	attachment: u32,
+) -> types.Error {
+	samples := i32(types.sample_count(desc.msaa))
+	gl.impl_GenRenderbuffers(1, id)
+	check_errors("create multisample renderbuffer") or_return
+
+	gl.impl_BindRenderbuffer(gl.RENDERBUFFER, id^)
+	gl.impl_RenderbufferStorageMultisample(
+		gl.RENDERBUFFER,
+		samples,
+		INTERNAL_FORMATS[format],
+		desc.width,
+		desc.height,
+	)
+
+	actual: i32
+	gl.impl_GetRenderbufferParameteriv(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES, &actual)
+	check_errors("allocate multisample attachment") or_return
+	if actual != samples {
+		return .Unsupported_Usage
+	}
+
+	gl.impl_FramebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, id^)
+	return .None
+}
+
+@(private)
+check_framebuffer :: proc(desc: types.Render_Target_Desc) -> types.Error {
+	gl.impl_DrawBuffer(gl.NONE if desc.depth_only else gl.COLOR_ATTACHMENT0)
+	gl.impl_ReadBuffer(gl.NONE if desc.depth_only else gl.COLOR_ATTACHMENT0)
+	status := gl.impl_CheckFramebufferStatus(gl.FRAMEBUFFER)
+	if err := check_errors("configure render target"); err != .None {
+		return err
+	}
+	if status != gl.FRAMEBUFFER_COMPLETE {
+		return .Backend_Failed
+	}
+	return .None
+}
+
+@(private)
+create_multisample_target :: proc(
+	target: ^Multisample_Target,
+	desc: types.Render_Target_Desc,
+) -> types.Error {
+	if gl.impl_GenRenderbuffers == nil ||
+	   gl.impl_DeleteRenderbuffers == nil ||
+	   gl.impl_BindRenderbuffer == nil ||
+	   gl.impl_RenderbufferStorageMultisample == nil ||
+	   gl.impl_GetRenderbufferParameteriv == nil ||
+	   gl.impl_BlitFramebuffer == nil ||
+	   gl.impl_FramebufferRenderbuffer == nil {
+		return .Unsupported_Usage
+	}
+
+	previous, max_samples: i32
+	gl.impl_GetIntegerv(gl.MAX_SAMPLES, &max_samples)
+	if i32(types.sample_count(desc.msaa)) > max_samples {
+		return .Unsupported_Usage
+	}
+	gl.impl_GetIntegerv(gl.RENDERBUFFER_BINDING, &previous)
+	defer gl.impl_BindRenderbuffer(gl.RENDERBUFFER, u32(previous))
+
+	target.width, target.height = desc.width, desc.height
+	gl.impl_GenFramebuffers(1, &target.framebuffer)
+	check_errors("create multisample framebuffer") or_return
+
+	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+	attach_renderbuffer(&target.depth, desc, .Depth32F, gl.DEPTH_ATTACHMENT) or_return
+	if !desc.depth_only {
+		attach_renderbuffer(&target.color, desc, desc.color_format, gl.COLOR_ATTACHMENT0) or_return
+	}
+	return check_framebuffer(desc)
+}
+
 create_render_target :: proc(
 	device: ^Device,
 	desc: types.Render_Target_Desc,
@@ -335,8 +449,8 @@ create_render_target :: proc(
 	}
 	succeeded := false
 	defer {
-		if !succeeded && native.framebuffer != 0 {
-			gl.impl_DeleteFramebuffers(1, &native.framebuffer)
+		if !succeeded {
+			destroy_render_target(device, &native)
 		}
 	}
 
@@ -349,30 +463,14 @@ create_render_target :: proc(
 	}
 
 	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, native.framebuffer)
-	gl.impl_FramebufferTexture2D(
-		gl.FRAMEBUFFER,
-		gl.DEPTH_ATTACHMENT,
-		gl.TEXTURE_CUBE_MAP_POSITIVE_X if desc.kind == .Cube else gl.TEXTURE_2D,
-		depth.id,
-		0,
-	)
-	if !desc.depth_only {
-		gl.impl_FramebufferTexture2D(
-			gl.FRAMEBUFFER,
-			gl.COLOR_ATTACHMENT0,
-			gl.TEXTURE_CUBE_MAP_POSITIVE_X if desc.kind == .Cube else gl.TEXTURE_2D,
-			color.id,
-			0,
-		)
-	}
-	gl.impl_DrawBuffer(gl.NONE if desc.depth_only else gl.COLOR_ATTACHMENT0)
-	gl.impl_ReadBuffer(gl.NONE if desc.depth_only else gl.COLOR_ATTACHMENT0)
-	status := gl.impl_CheckFramebufferStatus(gl.FRAMEBUFFER)
-	if err := check_errors("configure render target"); err != .None {
+	attach_textures(native, 0, 0)
+	if err := check_framebuffer(desc); err != .None {
 		return {}, err
 	}
-	if status != gl.FRAMEBUFFER_COMPLETE {
-		return {}, .Backend_Failed
+	if desc.msaa != .Off {
+		if err := create_multisample_target(&native.msaa, desc); err != .None {
+			return {}, err
+		}
 	}
 
 	succeeded = true
@@ -384,6 +482,11 @@ destroy_render_target :: proc(device: ^Device, native: ^Render_Target) -> types.
 		return err
 	}
 	if native.framebuffer != 0 {
+		if native.msaa.framebuffer != 0 {
+			gl.impl_DeleteFramebuffers(1, &native.msaa.framebuffer)
+			gl.impl_DeleteRenderbuffers(1, &native.msaa.color)
+			gl.impl_DeleteRenderbuffers(1, &native.msaa.depth)
+		}
 		gl.impl_DeleteFramebuffers(1, &native.framebuffer)
 		if err := check_errors("delete framebuffer"); err != .None {
 			return err
@@ -406,23 +509,13 @@ begin_pass :: proc(
 		return err
 	}
 
-	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
-	if target.framebuffer != 0 {
-		gl.impl_FramebufferTexture2D(
-			gl.FRAMEBUFFER,
-			gl.DEPTH_ATTACHMENT,
-			gl.TEXTURE_CUBE_MAP_POSITIVE_X + face if target.depth.kind == .Cube else gl.TEXTURE_2D,
-			target.depth.id,
-			i32(mip_level),
-		)
-		if target.color.id != 0 {
-			gl.impl_FramebufferTexture2D(
-				gl.FRAMEBUFFER,
-				gl.COLOR_ATTACHMENT0,
-				gl.TEXTURE_CUBE_MAP_POSITIVE_X + face if target.color.kind == .Cube else gl.TEXTURE_2D,
-				target.color.id,
-				i32(mip_level),
-			)
+	if target.msaa.framebuffer != 0 {
+		gl.impl_BindFramebuffer(gl.FRAMEBUFFER, target.msaa.framebuffer)
+		gl.impl_Enable(gl.MULTISAMPLE)
+	} else {
+		gl.impl_BindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+		if target.framebuffer != 0 {
+			attach_textures(target, face, mip_level)
 		}
 	}
 	if target.srgb {
@@ -450,10 +543,23 @@ begin_pass :: proc(
 		gl.impl_Clear(mask)
 	}
 
-	return check_errors("begin render pass")
+	check_errors("begin render pass") or_return
+	device.pass_target = target
+	return .None
 }
 
 end_pass :: proc(device: ^Device) -> types.Error {
+	target := device.pass_target
+	if target.msaa.framebuffer != 0 {
+		w, h := target.msaa.width, target.msaa.height
+		mask := u32(gl.DEPTH_BUFFER_BIT)
+		if target.color.id != 0 do mask |= gl.COLOR_BUFFER_BIT
+
+		gl.impl_Disable(gl.SCISSOR_TEST)
+		gl.impl_BindFramebuffer(gl.DRAW_FRAMEBUFFER, target.framebuffer)
+		gl.impl_BlitFramebuffer(0, 0, w, h, 0, 0, w, h, mask, gl.NEAREST)
+	}
+	device.pass_target = {}
 	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, 0)
 	return check_errors("end render pass")
 }
@@ -729,7 +835,7 @@ destroy_pipeline :: proc(device: ^Device, native: ^Pipeline) -> types.Error {
 
 draw_indexed :: proc(
 	device: ^Device,
-	pipeline: Pipeline,
+	pipeline: ^Pipeline,
 	vertex: Buffer,
 	vertex_offset: u64,
 	instance: Buffer,
@@ -870,9 +976,7 @@ draw_indexed :: proc(
 	}
 
 	gl.impl_BindBuffer(gl.ELEMENT_ARRAY_BUFFER, index.id)
-	if err := bind_uniforms(pipeline, uniforms); err != .None {
-		return err
-	}
+	bind_uniforms(pipeline, uniforms) or_return
 
 	for required, binding in pipeline.requirements.texture_bindings {
 		if !required {
@@ -1063,7 +1167,7 @@ pipeline_requirements :: proc(pipeline: Pipeline) -> types.Pipeline_Requirements
 }
 
 bind_uniforms :: proc(
-	pipeline: Pipeline,
+	pipeline: ^Pipeline,
 	uniforms: [types.MAX_UNIFORM_BINDINGS]Buffer,
 ) -> types.Error {
 	for size, binding in pipeline.requirements.uniform_sizes {
@@ -1154,19 +1258,15 @@ create_texture :: proc(
 	gl.impl_PixelStorei(gl.UNPACK_SWAP_BYTES, 0)
 	gl.impl_TexParameteri(target, gl.TEXTURE_MAX_LEVEL, i32(max(desc.mip_levels, 1) - 1))
 
-	internal_format := i32(gl.RGBA8)
+	internal_format := i32(INTERNAL_FORMATS[desc.format])
 	format := u32(gl.RGBA)
 	pixel_type := u32(gl.UNSIGNED_BYTE)
 	switch desc.format {
-	case .RGBA8:
-	case .RGBA8_SRGB:
-		internal_format = gl.SRGB8_ALPHA8
+	case .RGBA8, .RGBA8_SRGB:
 	case .Depth32F:
-		internal_format = gl.DEPTH_COMPONENT32F
 		format = gl.DEPTH_COMPONENT
 		pixel_type = gl.FLOAT
 	case .RGBA16F:
-		internal_format = gl.RGBA16F
 		pixel_type = gl.HALF_FLOAT
 	}
 

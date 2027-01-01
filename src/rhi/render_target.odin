@@ -10,6 +10,7 @@ Render_Target_Handle :: struct {
 }
 
 Render_Target_Desc :: types.Render_Target_Desc
+MSAA :: types.MSAA
 
 Render_Target_Resource :: struct {
 	ready:         bool,
@@ -18,6 +19,37 @@ Render_Target_Resource :: struct {
 	native:        backend.Render_Target,
 	color, depth:  Texture_Handle,
 	width, height: i32,
+}
+
+@(private)
+validate_render_target :: proc(desc: Render_Target_Desc) -> Error {
+	if desc.width <= 0 || desc.height <= 0 {
+		return .Invalid_Size
+	}
+
+	if desc.color_format < .RGBA8 ||
+	   desc.color_format > .RGBA16F ||
+	   desc.color_filter < .Linear ||
+	   desc.color_filter > .Nearest {
+		return .Invalid_Texture
+	}
+
+	if desc.kind < .Image_2D ||
+	   desc.kind > .Cube ||
+	   (desc.kind == .Cube && (desc.width != desc.height || desc.depth_only)) {
+		return .Invalid_Texture
+	}
+	if desc.mip_levels > texture_mip_count(desc.width, desc.height) {
+		return .Invalid_Size
+	}
+
+	if desc.msaa < .Off || desc.msaa > .X8 {
+		return .Invalid_Texture
+	}
+	if desc.msaa != .Off && (desc.kind != .Image_2D || desc.mip_levels > 1) {
+		return .Unsupported_Usage
+	}
+	return .None
 }
 
 create_render_target :: proc(
@@ -31,24 +63,8 @@ create_render_target :: proc(
 		return {}, err
 	}
 
-	if desc.width <= 0 || desc.height <= 0 {
-		return {}, .Invalid_Size
-	}
-
-	if desc.color_format < .RGBA8 ||
-	   desc.color_format > .RGBA16F ||
-	   desc.color_filter < .Linear ||
-	   desc.color_filter > .Nearest {
-		return {}, .Invalid_Texture
-	}
-
-	if desc.kind < .Image_2D ||
-	   desc.kind > .Cube ||
-	   (desc.kind == .Cube && (desc.width != desc.height || desc.depth_only)) {
-		return {}, .Invalid_Texture
-	}
-	if desc.mip_levels > texture_mip_count(desc.width, desc.height) {
-		return {}, .Invalid_Size
+	if err := validate_render_target(desc); err != .None {
+		return {}, err
 	}
 
 	handle, slot := pool.alloc(&device.render_targets)
