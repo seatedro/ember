@@ -54,7 +54,7 @@ init :: proc(app: ^engine.Context, userdata: rawptr) -> bool {
 	game^ = {
 		window = common.info_window("sphere", 292),
 	}
-	if !common.init_overlay(&game.overlay, app) {
+	if !common.init_overlay(&game.overlay, app, common.study_theme()) {
 		return false
 	}
 

@@ -78,7 +78,7 @@ init :: proc(app: ^engine.Context, userdata: rawptr) -> bool {
 	}
 
 	if !common.init_surface(&game.surface, app.device) ||
-	   !common.init_overlay(&game.overlay, app) {
+	   !common.init_overlay(&game.overlay, app, common.study_theme()) {
 		return false
 	}
 	game.overlay.interface.docking_enabled = true

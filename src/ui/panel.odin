@@ -46,7 +46,7 @@ collapsible_panel :: proc(
 		return {}, err
 	}
 
-	if err = control_frame(ctx, panel, {}, enabled); err != .None {
+	if err = control_frame(ctx, panel, {}, .Panel); err != .None {
 		return {}, err
 	}
 

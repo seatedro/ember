@@ -13,6 +13,15 @@ float median(vec3 value) {
 }
 
 void main() {
+    if (pixel_range < 0.0) {
+        vec2 size = 1.0 / fwidth(texture_uv);
+        float radius = -pixel_range * size.x;
+        vec2 corner = radius - min(texture_uv, 1.0 - texture_uv) * size;
+        float coverage = clamp(radius + 0.5 - length(max(corner, 0.0)), 0.0, 1.0);
+        color = vec4(vertex_color.rgb, vertex_color.a * coverage);
+        return;
+    }
+
     vec4 sample_color = sample_texture(source_texture, texture_uv);
     if (pixel_range > 0.0) {
         // Convert atlas distances to screen pixels so edges stay crisp at any

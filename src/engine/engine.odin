@@ -29,6 +29,7 @@ Context :: struct {
 	device:        ^rhi.Device,
 	width, height: i32,
 	window_size:   [2]i32,
+	content_scale: [2]f32,
 	delta_time:    f32,
 	elapsed_time:  f64,
 	frame_count:   u64,
@@ -50,6 +51,13 @@ Error :: enum {
 
 request_quit :: proc(app: ^Context) {
 	app.running = false
+}
+
+@(private)
+update_window_size :: proc(app: ^Context, window: ^win.Window) {
+	app.width, app.height = window.width, window.height
+	app.window_size = win.size(window)
+	app.content_scale = win.content_scale(window)
 }
 
 // quit runs even if init failed, while the device is still alive, so it can
@@ -101,13 +109,11 @@ run :: proc(config: Config) -> (result: Error) {
 			config.max_simulation_steps if config.max_simulation_steps > 0 else 8,
 		),
 		device      = &device,
-		width       = window.width,
-		height      = window.height,
 		running     = true,
 		input       = &window.input,
 		clipboard   = win.clipboard(&window),
-		window_size = win.size(&window),
 	}
+	update_window_size(&app, &window)
 	defer {
 		// Finish any GPU work before the game frees its resources.
 		if err := rhi.discard_frame(&device); err != .None {
@@ -134,8 +140,7 @@ run :: proc(config: Config) -> (result: Error) {
 		if win.should_close(&window) {
 			break
 		}
-		app.width, app.height = window.width, window.height
-		app.window_size = win.size(&window)
+		update_window_size(&app, &window)
 		if window.minimized {
 			win.wait_events(0.05)
 			last_time = time.tick_now()

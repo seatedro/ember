@@ -40,7 +40,7 @@ init :: proc(app: ^engine.Context, userdata: rawptr) -> bool {
 		window = common.info_window("input", 252),
 	}
 	if !common.init_surface(&game.surface, app.device) ||
-	   !common.init_overlay(&game.overlay, app) {
+	   !common.init_overlay(&game.overlay, app, common.study_theme()) {
 		return false
 	}
 

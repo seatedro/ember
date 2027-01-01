@@ -201,7 +201,7 @@ text_field :: proc(
 		}
 	}
 
-	if err = control_frame(ctx, rect, interaction, enabled); err != .None {
+	if err = control_frame(ctx, rect, interaction); err != .None {
 		return {}, err
 	}
 
@@ -213,16 +213,9 @@ text_field :: proc(
 		draw2d.pop_clip(&ctx.draws)
 	}
 	value := text_value(text)
-	head, _ := draw2d.measure_text(
-		ctx.style.font,
-		value[:text.state.selection[0]],
-		ctx.style.font_size,
-	)
-	tail, _ := draw2d.measure_text(
-		ctx.style.font,
-		value[:text.state.selection[1]],
-		ctx.style.font_size,
-	)
+	style := &ctx.style
+	head, _ := draw2d.measure_text(style.font, value[:text.state.selection[0]], style.font_size)
+	tail, _ := draw2d.measure_text(style.font, value[:text.state.selection[1]], style.font_size)
 	if interaction.focused {
 		text.scroll = max(0, max(head.x - content.size.x + 1, min(text.scroll, head.x)))
 	}
@@ -244,7 +237,15 @@ text_field :: proc(
 
 	color := ctx.style.text if enabled else ctx.style.disabled
 	if err = draw_error(
-		draw2d.text(&ctx.draws, ctx.style.font, value, position, ctx.style.font_size, color),
+		draw2d.text(
+			&ctx.draws,
+			style.font,
+			value,
+			position,
+			style.font_size,
+			color,
+			ctx.pixels_per_point,
+		),
 	); err != .None {
 		return {}, err
 	}

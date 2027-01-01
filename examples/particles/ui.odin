@@ -1,5 +1,7 @@
 package game
 
+import "../common"
+
 import "core:fmt"
 import "core:log"
 import "ember:engine"
@@ -13,30 +15,28 @@ build_ui :: proc(app: ^engine.Context, game: ^State) -> bool {
 		game.window.open = !game.window.open
 	}
 
-	size := [2]f32{f32(app.window_size.x), f32(app.window_size.y)}
-	if !check_ui(ui.begin(ctx, app.input^, size, size, {&game.window})) {
+	if !common.begin_overlay(ctx, app, {&game.window}) {
 		return false
 	}
 
 	buffer: [128]u8
-	title := fmt.bprintf(buffer[:], "PARTICLES  FPS %3.0f", game.overlay.fps)
-	if game.window.collapsed {
-		title = fmt.bprintf(buffer[:], "FPS %3.0f", game.overlay.fps)
-	}
-	body, visible, err := ui.begin_window(ctx, &game.window, title)
+	fps := fmt.bprintf(buffer[:], "%.0f fps", game.overlay.fps)
+	body, visible, err := ui.begin_window(ctx, &game.window, "Particles", fps)
 	ok := check_ui(err)
 	if visible && ok {
+		style := &ctx.style
+		height := CONTROL_LINES * style.control_height + CONTROL_GAPS * style.spacing
 		content, scroll_error := ui.begin_scroll(
 			ctx,
 			ui.id("particle-controls"),
 			body,
-			{max(body.size.x - 12, 0), 564},
+			{0, height},
 			&game.scroll,
 		)
 		ok = check_ui(scroll_error)
 		if ok {
-			column, layout_error := ui.layout(content, .Column, spacing = 8)
-			ok = check_ui(layout_error) && controls(game, &column)
+			column, layout_error := ui.layout(content, .Column, spacing = style.spacing)
+			ok = check_ui(layout_error) && check_ui(controls(game, &column))
 			ok = check_ui(ui.end_scroll(ctx)) && ok
 		}
 
@@ -46,86 +46,62 @@ build_ui :: proc(app: ^engine.Context, game: ^State) -> bool {
 	return check_ui(ui.end(ctx)) && ok
 }
 
-controls :: proc(game: ^State, column: ^ui.Layout) -> bool {
+CONTROL_LINES :: 12
+CONTROL_GAPS :: 10
+
+controls :: proc(game: ^State, column: ^ui.Layout) -> ui.Error {
 	ctx := &game.overlay.interface
-	rect, err := ui.next(column, 44)
+	height := ctx.style.control_height
+	rect := ui.next(column, height) or_return
 	buffer: [128]u8
 	stats := fmt.bprintf(
 		buffer[:],
-		"ALIVE %4d / %d\nREPLACED %d\nDRAWS %d",
+		"Alive %d / %d    Replaced %d    Draws %d",
 		game.emitter.count,
 		CAPACITY,
 		game.emitter.replaced,
 		game.billboards.stats.draw_calls,
 	)
-	if !check_ui(err) || !check_ui(ui.label(ctx, rect, stats)) {
-		return false
-	}
-	rect, err = ui.next(column, 28)
-	if !check_ui(err) {
-		return false
-	}
-	changed, control_error := ui.dropdown(
+	ui.label(ctx, rect, stats, role = .Caption) or_return
+
+	rect = ui.property_row(ctx, column, "Emitter") or_return
+	changed := ui.dropdown(
 		ctx,
 		ui.id("preset"),
 		rect,
-		{"THRUSTER", "BURST"},
+		{"Thruster", "Burst"},
 		&game.preset,
-	)
-	if !check_ui(control_error) {
-		return false
-	}
-
+	) or_return
 	if changed {
 		set_preset(game)
 	}
-	rect, err = ui.next(column, 28)
-	if !check_ui(err) {
-		return false
-	}
-	_, control_error = ui.dropdown(ctx, ui.id("blend"), rect, {"ALPHA", "ADDITIVE"}, &game.blend)
-	if !check_ui(control_error) {
-		return false
-	}
+	rect = ui.property_row(ctx, column, "Blend") or_return
+	ui.dropdown(ctx, ui.id("blend"), rect, {"Alpha", "Additive"}, &game.blend) or_return
 
 	for control in ([3]struct {
 			name, label: string,
 			value:       ^bool,
 		} {
-			{"pause", "PAUSED", &game.emitter.paused},
-			{"emit", "EMITTING", &game.emitter.emitting},
-			{"bloom", "BLOOM", &game.bloom_enabled},
+			{"pause", "Paused", &game.emitter.paused},
+			{"emit", "Emitting", &game.emitter.emitting},
+			{"bloom", "Bloom", &game.bloom_enabled},
 		}) {
-		rect, err = ui.next(column, 24)
-		if !check_ui(err) {
-			return false
-		}
-		_, control_error = ui.checkbox(
-			ctx,
-			ui.id(control.name),
-			rect,
-			control.label,
-			control.value,
-		)
-		if !check_ui(control_error) {
-			return false
-		}
+		rect = ui.next(column, height) or_return
+		ui.checkbox(ctx, ui.id(control.name), rect, control.label, control.value) or_return
 	}
 
 	for control in ([3]struct {
 			name, label: string,
 			value:       ^f32,
 			high:        f32,
+			precision:   int,
 		} {
-			{"rate", "RATE / SECOND", &game.emitter.settings.rate, 4000},
-			{"size", "BIRTH SIZE", &game.emitter.settings.size[0], 0.5},
-			{"strength", "BLOOM STRENGTH", &game.bloom_strength, 1},
+			{"rate", "Rate / second", &game.emitter.settings.rate, 4000, 0},
+			{"size", "Birth size", &game.emitter.settings.size[0], 0.5, 3},
+			{"strength", "Bloom strength", &game.bloom_strength, 1, 2},
 		}) {
-		rect, err = ui.next(column, 48)
-		if !check_ui(err) {
-			return false
-		}
-		_, control_error = ui.slider(
+		rect = ui.next(column, height) or_return
+		ui.slider(
 			ctx,
 			ui.id(control.name),
 			rect,
@@ -134,21 +110,29 @@ controls :: proc(game: ^State, column: ^ui.Layout) -> bool {
 			0,
 			control.high,
 			step = control.high / 100,
-		)
-		if !check_ui(control_error) {
-			return false
-		}
+			precision = control.precision,
+		) or_return
 	}
 
-	for label, i in ([3]string{"EMIT 1200", "RESET SEED 42", "RESET CAMERA"}) {
-		rect, err = ui.next(column, 28)
-		if !check_ui(err) {
-			return false
-		}
-		clicked, button_error := ui.button(ctx, ui.id(label), rect, label)
-		if !check_ui(button_error) {
-			return false
-		}
+	rect = ui.next(column, height) or_return
+	commands(game, rect) or_return
+	rect = ui.next(column, 2 * height) or_return
+	return ui.label(
+		ctx,
+		rect,
+		"Space: Pause    R: Reset    F1: Panel\nDrag: Orbit    Wheel: Zoom",
+		role = .Caption,
+	)
+}
+
+commands :: proc(game: ^State, bounds: ui.Rect) -> ui.Error {
+	ctx := &game.overlay.interface
+	labels := [3]string{"Emit 1200", "Reset seed 42", "Reset camera"}
+	row := ui.layout(bounds, .Row, spacing = ctx.style.spacing) or_return
+	width := (bounds.size.x - row.spacing * (len(labels) - 1)) / len(labels)
+	for label, i in labels {
+		rect := ui.next(&row, min(width, bounds.size.x - row.cursor)) or_return
+		clicked := ui.button(ctx, ui.id(label), rect, label) or_return
 
 		if clicked {
 			switch i {
@@ -161,13 +145,7 @@ controls :: proc(game: ^State, column: ^ui.Layout) -> bool {
 			}
 		}
 	}
-	rect, err = ui.next(column, 60)
-	return(
-		check_ui(err) &&
-		check_ui(
-			ui.label(ctx, rect, "SPACE: PAUSE\nR: RESET / F1: PANEL\nDRAG: ORBIT\nWHEEL: ZOOM"),
-		) \
-	)
+	return .None
 }
 
 check_ui :: proc(err: ui.Error) -> bool {
