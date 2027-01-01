@@ -1,6 +1,5 @@
-// White is the mesh surface. Black is one depth below it.
 struct Parallax_Map {
-    int channel;
+    int channel; // height: 1 at the mesh surface, 0 at the bottom of the recess
     vec2 depth_uv; // depth in world units divided by the tile width and height
     vec2 fade_range;
 };
