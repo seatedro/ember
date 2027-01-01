@@ -84,12 +84,25 @@ find_animation :: proc(model: ^Model, name: string) -> (int, bool) {
 	return 0, false
 }
 
-sample_animation :: proc(model: ^Model, pose: ^Model_Pose, animation: int, time: f32) {
+Animation_Wrap :: enum {
+	Loop,
+	Clamp,
+}
+
+sample_animation :: proc(
+	model: ^Model,
+	pose: ^Model_Pose,
+	animation: int,
+	time: f32,
+	wrap: Animation_Wrap = .Loop,
+) {
 	reset_model_pose(model, pose)
 	skeleton := &model.skeleton
 	clip := skeleton.animations[animation]
 	t := time
-	if clip.duration > 0 {
+	if wrap == .Clamp {
+		t = clamp(time, 0, clip.duration)
+	} else if clip.duration > 0 {
 		t = math.mod(time, clip.duration)
 		if t < 0 {
 			t += clip.duration
