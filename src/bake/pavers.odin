@@ -2,19 +2,20 @@ package bake
 
 import "core:math"
 
-Tile_Profile :: struct {
+Paver_Pattern :: struct {
+	cells:   [2]f32, // columns and rows per repeat
 	pitch:   [2]f32, // centre spacing in metres
 	gap:     f32,    // joint width in metres
 	bevel:   f32,    // edge radius in metres
 	crown:   f32,    // fraction of the rise above the bevel
-	stagger: f32,    // offset of odd rows in tiles
+	stagger: f32,    // offset of odd rows as a fraction of the pitch
 }
 
-// Coordinates are in tiles. A staggered pattern repeats every two rows.
-tile_height :: proc(profile: Tile_Profile, uv: [2]f32) -> f32 {
-	row := math.floor(uv.y)
-	x := uv.x + (profile.stagger if int(row) % 2 != 0 else 0)
-	local := [2]f32{abs(x - math.floor(x) - .5), abs(uv.y - row - .5)}
+paver_height :: proc(profile: Paver_Pattern, uv: [2]f32) -> f32 {
+	cell := uv * profile.cells
+	row := math.floor(cell.y)
+	x := cell.x + (profile.stagger if int(row) % 2 != 0 else 0)
+	local := [2]f32{abs(x - math.floor(x) - .5), abs(cell.y - row - .5)}
 	edge := (.5 - local) * profile.pitch - profile.gap * .5
 	if min(edge.x, edge.y) <= 0 do return 0
 

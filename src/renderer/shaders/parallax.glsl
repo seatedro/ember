@@ -1,6 +1,6 @@
 struct Parallax_Map {
     int channel; // height: 1 at the mesh surface, 0 at the bottom of the recess
-    vec2 depth_uv; // depth in world units divided by the tile width and height
+    vec2 depth_uv; // recess depth divided by the world width and height of one UV repeat
     vec2 fade_range;
 };
 
